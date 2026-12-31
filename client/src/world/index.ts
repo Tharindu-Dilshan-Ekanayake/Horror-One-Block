@@ -1,0 +1,890 @@
+/**
+ * The playable world around the local player (a server's room, or a map on this device): sends block,
+ * inventory and chest actions to the server, shows them at once (prediction), and draws carts and
+ * dropped items.
+ *
+ * Multiplayer inventory: the server owns it. Every change is applied here at
+ * once (prediction) and sent with a sequence number; the server answers with
+ * its inventory and the last number it applied, and any newer predictions
+ * are replayed on top. The result always converges to the server's state.
+ */
+import * as THREE from 'three'
+import MobRenderer from '../mobs'
+import VoxelTerrain from '../voxel'
+import Control from '../control'
+import Network, { type ChestView } from '../network'
+import { removalResult } from '../../../server/src/sim/removal.ts'
+import { FLAG_BABY, FLAG_SHEARED, FLAG_TAMED, MOB_DEFS, MobType } from '../../../server/src/sim/mobs.ts'
+import { B, LIGHT_EMIT, LIQUID, SOLID } from '../../../server/src/sim/blocks.ts'
+import { FOOD } from '../../../server/src/sim/items.ts'
+import { XP_ORB } from '../../../server/src/sim/xp.ts'
+import { ITEM_REGISTRY } from '../../../server/src/sim/content/index.ts'
+import { editKey } from '../../../server/src/sim/voxel.ts'
+import { NO_PLOT, inEvent, isShore, mayBuild, plotAt } from '../../../server/src/sim/plots.ts'
+import LocalEffects from '../effects'
+import SignText from '../voxel/signText'
+import { BOAT_SEAT } from '../../../server/src/sim/boats.ts'
+import Rowing from './rowing'
+import { packSign, unpackSign } from '../../../server/src/sim/signs.ts'
+import Inventory, { applyInvOp, consumeForPlace, eatHeld, wearForAttack, wearForBreak, type InvOp, type InvSnapshot, type Slots } from '../inventory'
+import { cleanSlots } from '../../../server/src/sim/chests.ts'
+import { MERGE, PARTNER_DY, PARTNER_ID, STRIP, bedPartner, isBed, isBedHead, useAction, bucketUse, POTTED, POT_PLANT } from '../../../server/src/sim/blocks.ts'
+import { swapHeld, pickItemFor, HOTBAR_SIZE } from '../inventory'
+import { skyTimeOf } from '../../../server/src/sim/skyclock.ts'
+import { START_TIME } from '../../../server/src/sim/time.ts'
+import { AHEAD_MAX, type Ahead } from '../../../server/src/sim/ahead.ts'
+import { BIG_PART, MODEL_PART, bigPaintingParts, modelParts } from '../../../server/src/sim/shapes.ts'
+
+const STATS_EVERY = 5
+/** a rider's push is sent at most this often (the simulation steps 10 times a second) */
+const PUSH_GAP_MS = 90
+
+/** the other cells of a block that takes several (a car, a big painting): x, y, z, id each (reused) */
+const parts: number[] = []
+const otherParts = (id: number, x: number, y: number, z: number) => {
+  parts.length = 0
+  if (MODEL_PART[id] >= 0) modelParts(id, x, y, z, parts)
+  else if (BIG_PART[id] >= 0) bigPaintingParts(id, x, y, z, parts)
+  return parts
+}
+
+export default class GameWorld {
+  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, terrain: VoxelTerrain, control: Control, network: Network) {
+    this.camera = camera
+    this.terrain = terrain
+    this.control = control
+    this.network = network
+    this.renderer = new MobRenderer(scene, camera)
+    this.renderer.openSky = (x, y, z) => terrain.world.topY(Math.floor(x), Math.floor(z)) < y
+    this.renderer.underRock = (x, y, z) => Math.min(1, Math.max(0, (terrain.world.topY(Math.floor(x), Math.floor(z)) - y - 3) / 10))
+    // a mob in a cave: the light of the brightest lamp within 4 blocks (torches, lanterns, lava...), less the way to it
+    this.renderer.lampAt = (x, y, z) => {
+      const fx = Math.floor(x)
+      const fy = Math.floor(y)
+      const fz = Math.floor(z)
+      let best = 0
+      for (let dy = -4; dy <= 4; dy++)
+        for (let dz = -4; dz <= 4; dz++)
+          for (let dx = -4; dx <= 4; dx++) {
+            const e = LIGHT_EMIT[terrain.getBlock(fx + dx, fy + dy, fz + dz)]
+            if (e) best = Math.max(best, e - Math.abs(dx) - Math.abs(dy) - Math.abs(dz))
+          }
+      return best
+    }
+    this.signs = new SignText(scene, (x, y, z) => terrain.getBlock(x, y, z), this.renderer.openSky)
+    // items picked up (multiplayer: the server says so) pop
+    network.onPickup = item => this.pickupSound(item)
+    // content phase 9: status effects at work on the local player
+    this.effects = new LocalEffects(control.inventory, control.survival, () => this.time, () => control.inWater)
+    control.now = () => this.time
+    network.onSplash = (fx, fy, fz, tx, ty, tz, t, color) => this.renderer.potion(fx, fy, fz, tx, ty, tz, t, color)
+    network.onInstant = (effect, amount) => this.effects.instant(effect, amount)
+    network.onSpell = (k, x, y, z) => this.onSpell?.(k, x, y, z)
+    network.onRide = (mobId, boat) => this.ride(mobId, boat)
+    network.onCartOpen = (key, size, slots) => {
+      this.chest = { key, slots: cleanSlots(slots, 54) }
+      this.onCartOpen?.(size)
+    }
+    // content phase 11: carts onto rails, riding them
+    control.onPlaceCart = (x, y, z) => this.placeCart(x, y, z)
+    control.onRidePush = push => this.ridePush(push)
+    control.onDismount = () => {
+      if (this.riding === null) return
+      const boat = !!control.riding?.boat
+      this.useMob(this.ridingId, MobType.cart, 0, 0)
+      // (out of a boat at once: the server agrees)
+      if (boat) this.ride(null)
+    }
+    control.onLeaveRide = () => {
+      control.onDismount?.()
+      this.letGo()
+    }
+    this.hurtNetwork = m => Date.now() - m.hurtAt < 300
+
+    // server events
+    // (the answer to the player's own use of a block - a door, a lever - shows first: urgent)
+    network.onBlock = (x, y, z, id) => terrain.setBlock(x, y, z, id, this.awaited(x, y, z))
+    // the world streams per chunk: edits first, then the chunk (see Terrain remote mode)
+    terrain.requestEdits = flat => network.requestChunks(flat)
+    network.onChunkEdits = buf => terrain.receiveEdits(buf)
+    control.mayEdit = (x, z) => this.mayEdit(x, z)
+    control.isFixed = (x, y, z) => this.onShore(x, y, z)
+    // (a boat goes on the sea from any dock: the server's seaBoat)
+    control.mayBoat = (x, z) => this.mayEdit(x, z) || (this.isles && this.online && plotAt(x, z) < 0)
+    // someone's island came with them, or went: that part of the land again
+    network.onPlot = slot => terrain.refreshPlot(slot)
+    // reconnected (maybe to another room), edits may have changed meanwhile. The same world: the land stays
+    // on screen and only what changed comes in (resync); restarting the land here left the player standing
+    // in an empty sky for seconds after every drop. Another world: streamed from the start
+    network.onReattach = (seed, gen) => {
+      if (!terrain.active) return
+      if (seed === terrain.seed && gen === terrain.genVersion) terrain.resync()
+      else terrain.newWorld(seed, [], true, gen)
+    }
+    network.onHurt = (amount, x, z, blocked, tap) => this.hitLocal(amount, x, z, blocked, tap)
+    network.onExplosion = (_x, _y, _z, blocks) => {
+      for (let i = 0; i < blocks.length; i += 3) terrain.setBlock(blocks[i], blocks[i + 1], blocks[i + 2], B.air)
+      control.audio.playSound('stone')
+    }
+    network.onArrow = (fx, fy, fz, tx, ty, tz, t) => this.renderer.arrow(fx, fy, fz, tx, ty, tz, t)
+    this.renderer.onArrowLand = (x, y, z) => {
+      const p = this.camera.position
+      if ((x - p.x) ** 2 + (y - p.y) ** 2 + (z - p.z) ** 2 < 24 * 24) control.audio.playEffect('thunk')
+    }
+    network.onAttach = () => {
+      this.seq = 0
+      this.pending = []
+      // (a room just joined: nothing of the last one is ridden any more)
+      this.letGo()
+    }
+    // (joined, but the player not in yet: put in as they are, enterRoom)
+    network.onInvState = (seq, snap, chest) => {
+      if (this.local) this.bagIn = [seq, snap, chest]
+      else this.takeBag(seq, snap, chest)
+    }
+    // another player changed the chest we have open, or it is gone
+    network.onChest = (key, slots) => {
+      if (!this.chest || this.chest.key !== key) return
+      if (slots) this.chest.slots = cleanSlots(slots, 54)
+      else this.chest = null
+      this.inventory.changed()
+    }
+    // attacks: a cart (or another thing of the room's) under the crosshair within reach. The islands have no
+    // fights between players
+    control.onAttack = (raycaster, maxDistance, crit, assist) => {
+      // touch: a creature close to the crosshair counts as aimed at (aiming by dragging is hard)
+      const id = this.renderer.pick(raycaster, maxDistance, this.ownBoat()) ?? (assist ? this.assistTarget(raycaster.ray, maxDistance) : null)
+      if (!id) return false
+      this.attack(id, crit)
+      const m = this.renderer.smoothed.get(id)
+      if (m) {
+        // if this blow kills it, it falls over (the snapshot with the hit often never comes)
+        m.hurtAt = performance.now()
+        this.onHitMob?.(m.x, m.y, m.z, crit)
+        if (assist) control.faceToward(m.x, m.y + (MOB_DEFS[m.type as keyof typeof MOB_DEFS]?.height ?? 1.6) * 0.6, m.z)
+      }
+      return true
+    }
+    // right-click on a mob: feed, tame, shear, sit
+    control.onUseMob = (raycaster, maxDistance, boatDistance) => {
+      const own = this.ownBoat()
+      const id = this.renderer.pick(raycaster, maxDistance, own) ?? this.renderer.pick(raycaster, boatDistance, own)
+      if (!id) return false
+      const m = this.mobSnapshot(id)
+      if (m && m.type !== MobType.boat && this.renderer.pick(raycaster, maxDistance, own) !== id) return false
+      return !!m && this.useMob(id, m.type, m.flags ?? 0, m.v ?? 0)
+    }
+    control.onShoot = (dx, dy, dz, power) => this.shoot(dx, dy, dz, power)
+    control.onGuard = on => this.guard(on)
+    control.onWear = () => this.invOp({ op: 'wear' })
+    control.onBucket = (x, y, z) => this.bucket(x, y, z)
+    control.onBreak = (x, y, z, id) => this.breakBlock(x, y, z, id)
+    control.onPickBlock = id => this.pickBlock(id)
+    control.onPlace = (x, y, z, id) => this.placeBlock(x, y, z, id)
+    control.onEat = () => this.eat()
+    control.onThrow = (dx, dy, dz) => this.throwPotion(dx, dy, dz)
+    control.onInstant = (effect, amount) => this.effects.instant(effect, amount)
+  }
+
+  /** the local player's status effects (ticked by the game loop) */
+  effects: LocalEffects
+  /** something to see and hear at (x, y, z): machines (pistons, buttons, launchers), moss, a puff */
+  onSpell?: (kind: string, x: number, y: number, z: number) => void
+  /** content phase 11: the cart (horse, boat) the player rides (null: none); a cart's chest / funnel opened (its size) */
+  riding: number | null = null
+  private ridingId = ''
+  onCartOpen?: (size: number) => void
+  /** the boat the player rows, its push (as sent), and whether they called it with the button (they look over its bow) */
+  private rowing = new Rowing()
+  private rowPush: [number, number] = [0, 0]
+  private called = false
+  /** the player got into a boat; an oar's stroke in the water at (x, y, z) */
+  onBoard?: () => void
+  onRow?: (x: number, y: number, z: number) => void
+  private rowT = 0
+  private rowSide = 1
+  /** the push last sent, in tenths (NaN: none), and when */
+  private pushX = NaN
+  private pushZ = NaN
+  private pushAt = 0
+
+  /** on a cart or off it: off, the player stands up beside it */
+  private ride(mobId: number | null, at?: number[]) {
+    const was = this.riding
+    this.riding = mobId
+    this.ridingId = mobId === null ? '' : String(mobId)
+    if (mobId !== null) {
+      if (!at || at.length !== 4) return
+      const [x, y, z, ry] = at
+      this.rowing.start(x, y, z, ry)
+      this.renderer.steer(this.ridingId, this.rowing)
+      this.control.riding = { x, y: y + BOAT_SEAT - 0.35, z, boat: true }
+      if (this.called) this.control.face(ry + Math.PI)
+      this.called = false
+      if (this.control.flying) this.control.setFlying(false)
+      // (the jump or sneak key still down from getting in must not get out again)
+      this.control.keys.jump = this.control.keys.sneak = false
+      this.onBoard?.()
+      return
+    }
+    const boat = !!this.control.riding?.boat
+    this.letGo()
+    if (was === null) return
+    const b = this.control.body
+    if (!boat) this.control.teleport(b.x, b.y + 0.7, b.z)
+    else if (!this.ashore(b.x, b.y - BOAT_SEAT, b.z)) this.control.teleport(b.x, b.y - BOAT_SEAT + 0.5, b.z)
+  }
+
+  /** nothing is ridden any more */
+  private letGo() {
+    this.riding = null
+    this.control.riding = null
+    this.renderer.steer('', null)
+    this.ridePush(null)
+  }
+
+  /** in a boat (the Boat button then says: out of it) */
+  get boating() {
+    return this.riding !== null && !!this.control.riding?.boat
+  }
+  /** the Boat button: into a boat close by, else the player's own comes and they are in it; in one: out of it */
+  callBoat() {
+    if (this.boating) {
+      this.control.onDismount?.()
+      return
+    }
+    if (!this.online) return
+    this.called = true
+    this.network.sendBoat()
+  }
+
+  /** out of the boat at (x, y, z) onto the nearest dry spot within reach; false: water all round */
+  private ashore(x: number, y: number, z: number) {
+    const get = (cx: number, cy: number, cz: number) => this.terrain.getBlock(cx, cy, cz)
+    const fy = Math.floor(y)
+    let best = 2.4 * 2.4
+    let sx = 0
+    let sy = -1
+    let sz = 0
+    for (let cx = Math.floor(x) - 2; cx <= Math.floor(x) + 2; cx++)
+      for (let cz = Math.floor(z) - 2; cz <= Math.floor(z) + 2; cz++) {
+        const d = (cx + 0.5 - x) ** 2 + (cz + 0.5 - z) ** 2
+        if (d >= best) continue
+        for (let cy = fy + 2; cy >= fy; cy--)
+          if (SOLID[get(cx, cy - 1, cz)] && !SOLID[get(cx, cy, cz)] && !LIQUID[get(cx, cy, cz)] && !SOLID[get(cx, cy + 1, cz)]) {
+            best = d
+            sx = cx
+            sy = cy
+            sz = cz
+            break
+          }
+      }
+    if (sy < 0) return false
+    this.control.teleport(sx + 0.5, sy, sz + 0.5)
+    return true
+  }
+
+  /** the boat the player sits in: looked past, so blocks can be built and dug over its side */
+  private ownBoat() {
+    return this.riding !== null && this.control.riding?.boat ? this.ridingId : undefined
+  }
+
+  /** the push on what one rides (sent when it changes by a tenth, at most every PUSH_GAP_MS; letting go at once) */
+  private ridePush(push: [number, number] | null) {
+    if (!this.online) return
+    const x = push ? Math.round(push[0] * 10) + 0 : NaN
+    const z = push ? Math.round(push[1] * 10) + 0 : NaN
+    if (Object.is(x, this.pushX) && Object.is(z, this.pushZ)) return
+    const now = performance.now()
+    if (push && !Number.isNaN(this.pushX) && now - this.pushAt < PUSH_GAP_MS) return
+    this.pushX = x
+    this.pushZ = z
+    this.pushAt = now
+    this.network.sendRide(push)
+  }
+
+  /** a cart item onto the rail, or a boat onto the water, at (x, y, z) */
+  placeCart(x: number, y: number, z: number) {
+    if (this.online) this.predict(() => {}, seq => this.network.sendCart(seq, x, y, z))
+    else this.wait()
+  }
+
+  /** throw the held splash potion along (dx, dy, dz) */
+  throwPotion(dx: number, dy: number, dz: number) {
+    if (ITEM_REGISTRY.get(this.inventory.held?.id ?? '')?.use !== 'throw' || !this.online) return
+    this.predict(inv => void inv.take(1), seq => this.network.sendThrow(seq, dx, dy, dz))
+  }
+
+  /** a mob's latest state (the room's copy) */
+  private mobSnapshot(id: string): { type: number; flags?: number; v?: number } | null {
+    return (this.network.room?.state?.mobs?.get(id) as { type: number; flags?: number; v?: number } | undefined) ?? null
+  }
+
+  /** the local player hit a mob standing at (x, y, z) (sparks on a critical hit) */
+  onHitMob: ((x: number, y: number, z: number, crit: boolean) => void) | null = null
+  camera: THREE.PerspectiveCamera
+  terrain: VoxelTerrain
+  control: Control
+  network: Network
+  renderer: MobRenderer
+  private statsTimer = 0
+  private hurtNetwork: (m: { hurtAt: number }) => boolean
+  /** the chest the player has open (both halves of a double chest): the server's copy */
+  chest: { key: string; slots: Slots } | null = null
+  // inventory prediction
+  private seq = 0
+  private pending: { seq: number; apply: (inv: Inventory) => void }[] = []
+
+  /** in a room (not yet while the player is still on the islands made here: ui/index.ts joinWorld) */
+  get online() {
+    return this.network.connected && !this.local
+  }
+
+  get inventory() {
+    return this.control.inventory
+  }
+
+  /** world seconds (day / night), smooth from frame to frame: the sim steps a tenth of a second at a time,
+   *  the time not yet stepped (the accumulator) is added, so the sun, the light and the clouds glide */
+  get time() {
+    return this.online ? this.network.worldTime : this.local ? this.localSky : 0
+  }
+
+  /** the part of the day shown (sun, moon, light, birdsong): the sky's clock, which runs on its own (skyclock.ts) */
+  get skyTime() {
+    return this.online ? skyTimeOf(this.network.skyClock, this.network.worldTime) : this.local ? this.localSky : 0
+  }
+
+  // ------------------------------------------------------------ the pixel islands
+
+  /**
+   * No room yet: the islands, made on this device while one is joined (ui/index.ts openLocalIsles), the
+   * player on their own as it was when last seen here (saves/home.ts). They build on it at once: each block is
+   * kept in `ahead` and sent as the room lets them in (sim/ahead.ts). Doors, chests, boats and the rest wait
+   * for the room (onWait). The room's builds come in on them, the land staying (voxel goRemote).
+   */
+  local = false
+  /** the sky's hour then: a new map's (a server that slept opens one), or as it was when the connection was lost */
+  private localSky = START_TIME
+  /** built (or taken down) before the room was in, in order; the record on this device has it too */
+  ahead: Ahead[] = []
+  /** something that has to wait for the room was used (ui: says so) */
+  onWait: (() => void) | null = null
+  private wait() {
+    if (this.local) this.onWait?.()
+    return false
+  }
+  /** the hotbar as it was then, and the room's bag, come a moment before the player is in (enterRoom) */
+  private barWas: (string | undefined)[] = []
+  private bagIn: [number, InvSnapshot, ChestView | undefined] | null = null
+
+  /** the player on their island at place `slot`, no room yet (their bag laid out already); ahead: built there and not sent yet */
+  goLocal(slot: number, ahead: Ahead[]) {
+    this.local = true
+    this.plot = slot
+    this.ahead = ahead
+    this.bagIn = null
+    this.barWas = this.inventory.slots.slice(0, HOTBAR_SIZE).map(s => s?.id)
+  }
+
+  /**
+   * The room is in, the player's island at place `plot` there. Its bag takes the place of this device's (the same
+   * one), with what the player put in the hotbar and took in hand while they waited
+   */
+  enterRoom(plot: number) {
+    const waited = this.local
+    const inv = this.inventory
+    const bar = inv.slots.slice(0, HOTBAR_SIZE)
+    const sel = inv.selected
+    this.local = false
+    this.plot = plot
+    this.ahead = []
+    const bag = this.bagIn
+    this.bagIn = null
+    if (bag) this.takeBag(...bag)
+    if (!waited) return
+    bar.forEach((s, slot) => {
+      if (s && s.id !== this.barWas[slot]) this.invOp({ op: 'creative', id: s.id, count: s.count, slot })
+    })
+    if (!bag || inv.selected !== sel) this.invOp({ op: 'select', i: sel })
+  }
+
+  /** the room's bag, with our newer actions on top */
+  private takeBag(seq: number, snap: InvSnapshot, chest: ChestView | undefined) {
+    const inv = this.inventory
+    inv.loadSnapshot(snap)
+    // the server's copy of the open chest, then our newer actions on top of both
+    if (chest && this.chest && chest.key === this.chest.key) {
+      if (chest.slots) this.chest.slots = cleanSlots(chest.slots, 54)
+      else this.chest = null
+    }
+    this.pending = this.pending.filter(p => p.seq > seq)
+    for (const p of this.pending) p.apply(inv)
+    inv.changed()
+  }
+
+  /** a block of one's own at once, on this device only: with its other parts (a door's top, a bed's head, a car) */
+  private put(x: number, y: number, z: number, id: number) {
+    const t = this.terrain
+    this.ahead.push({ x, y, z, id, up: true })
+    const here = t.getBlock(x, y, z)
+    t.setBlock(x, y, z, MERGE[id] && MERGE[here] === MERGE[id] && here !== id ? MERGE[id] : id)
+    if (PARTNER_DY[id] > 0) t.setBlock(x, y + PARTNER_DY[id], z, PARTNER_ID[id])
+    if (isBed(id) && !isBedHead(id)) {
+      const [hx, hz] = bedPartner(id, x, z)
+      t.setBlock(hx, y, hz, id + (B.bed_head_n - B.bed_foot_n))
+    }
+    for (let k = 0, p = otherParts(id, x, y, z); k < p.length; k += 4) t.setBlock(p[k], p[k + 1], p[k + 2], p[k + 3])
+  }
+  /** taken down the same way (what stood on it stays up until the room says) */
+  private takeDown(x: number, y: number, z: number) {
+    const t = this.terrain
+    const id = t.getBlock(x, y, z)
+    this.ahead.push({ x, y, z, id, up: false })
+    // (the other parts first: they are found from this one)
+    const p = otherParts(id, x, y, z)
+    for (let k = 0; k < p.length; k += 4) if (t.getBlock(p[k], p[k + 1], p[k + 2]) === p[k + 3]) t.setBlock(p[k], p[k + 1], p[k + 2], B.air)
+    if (PARTNER_DY[id] && t.getBlock(x, y + PARTNER_DY[id], z) === PARTNER_ID[id]) t.setBlock(x, y + PARTNER_DY[id], z, B.air)
+    if (isBed(id)) {
+      const [hx, hz] = bedPartner(id, x, z)
+      if (isBed(t.getBlock(hx, y, hz))) t.setBlock(hx, y, hz, B.air)
+    }
+    t.setBlock(x, y, z, removalResult(t, x, y, z))
+  }
+
+  /** the pixel islands (sim/plots.ts): six players' islands in the sea, the event island between them */
+  get isles() {
+    return (this.online || this.local) && this.terrain.islands
+  }
+  /** the player's own island: 0..5, ANY_PLOT (single player: all of them), NO_PLOT (none yet) */
+  plot = NO_PLOT
+  /** may the player build, break or use things at column (x, z)? Only on their own island (the server checks; before it is in: ahead) */
+  mayEdit(x: number, z: number) {
+    return !this.isles || (mayBuild(this.plot, x, z) && (this.online || this.ahead.length < AHEAD_MAX))
+  }
+  /** is (x, y, z) in an island's shore? Nobody breaks it, its own player neither: it holds the sea back (sim/plots.ts) */
+  onShore(x: number, y: number, z: number) {
+    return this.isles && isShore(x, y, z)
+  }
+  /** whose island column (x, z) is on: a player's name, 'event', '' (the sea, a dock, a free island) */
+  ownerAt(x: number, z: number) {
+    if (inEvent(x, z)) return 'event'
+    const slot = plotAt(x, z)
+    return slot < 0 ? '' : this.nameOfPlot(slot)
+  }
+  /** the name of the player whose island `slot` is ('' : nobody's now) */
+  nameOfPlot(slot: number) {
+    // (single player: all of them)
+    if (this.network.solo) return 'My Island'
+    let name = ''
+    ;(this.network.room?.state?.players as { forEach?(cb: (p: { plot?: number; displayName?: string; username?: string }) => void): void } | undefined)?.forEach?.(p => {
+      if (p.plot === slot) name = (p.displayName || p.username || 'Player').trim()
+    })
+    return name
+  }
+
+  /**
+   * The world's game mode (the islands' rooms: creative): nothing is used up or wears, broken blocks drop
+   * nothing, no damage or hunger. Off again when a world stops.
+   */
+  setCreative(on: boolean) {
+    this.creative = on
+    this.inventory.infinite = on
+    this.control.survival.setCreative(on)
+    if (!on) this.control.setFlying(false)
+    document.body.classList.toggle('creative', on)
+  }
+  creative = false
+
+  /** creative pick block: the block's item selected in the hotbar (into a free slot, else the held one) */
+  pickBlock(blockId: number) {
+    if (!this.creative) return
+    const item = pickItemFor(blockId)
+    if (!item) return
+    const slots = this.inventory.slots
+    let empty = -1
+    for (let i = 0; i < HOTBAR_SIZE; i++) {
+      if (slots[i]?.id === item) {
+        this.invOp({ op: 'select', i })
+        return
+      }
+      if (empty < 0 && !slots[i]) empty = i
+    }
+    this.invOp({ op: 'creative', id: item, slot: empty >= 0 ? empty : this.inventory.selected })
+  }
+
+  stop() {
+    if (this.creative) this.setCreative(false)
+    this.signs.clear()
+    this.plot = NO_PLOT
+    this.ahead = []
+    this.chest = null
+    this.renderer.clear()
+    this.seq = 0
+    this.pending = []
+  }
+
+  /** the writing drawn on signs */
+  signs: SignText
+  private signSync = 0
+
+  /** what is written on the sign at (x, y, z) (null: nothing) */
+  signLines(x: number, y: number, z: number) {
+    return this.signs.get(editKey(x, y, z))
+  }
+
+  /** write on the sign at (x, y, z): the server checks it */
+  writeSign(x: number, y: number, z: number, lines: string[]) {
+    this.network.room?.send('sign', { x, y, z, lines })
+  }
+
+  /** the signs in the room state, twice a second (a few strings; nothing when unchanged) */
+  private syncRoomSigns(signs: { forEach(cb: (v: string, k: string) => void): void; has(k: string): boolean } | undefined, delta: number) {
+    this.signSync += delta
+    if (this.signSync < 0.5 || !signs) return
+    this.signSync = 0
+    signs.forEach((v, k) => {
+      const cur = this.signs.get(k)
+      if (!cur || packSign(cur) !== v) this.signs.set(k, unpackSign(v))
+    })
+    for (const k of this.signs.keys()) if (!signs.has(k)) this.signs.set(k, null)
+  }
+
+  // ------------------------------------------------------------ actions
+
+  /**
+   * Right-click on the mob under the crosshair: only when the held item means something to it (its
+   * food, a taming item, shears on a woolly sheep) or it is a tamed wolf (sit / stand). True when used.
+   */
+  useMob(mobId: string, type: number, flags: number, variant = 0) {
+    const def = MOB_DEFS[type as keyof typeof MOB_DEFS]
+    const held = this.inventory.held?.id
+    if (!def) return false
+    // a townsperson without work has nothing to trade: it shakes its head
+    if (type === 19 && !(variant & 15)) {
+      this.control.audio.playEffect('deny')
+      return true
+    }
+    const relevant =
+      (held !== undefined && def.breed.has(held)) ||
+      (!!def.tame && held === def.tame.item && !(flags & FLAG_TAMED)) ||
+      (held === 'shears' && !!def.shear && !(flags & FLAG_SHEARED) && !(flags & FLAG_BABY)) ||
+      (held === 'bucket' && type === 3 && !(flags & FLAG_BABY)) ||
+      (type === 5 && !!held?.endsWith('_dye')) ||
+      def.ai === 'townsfolk' ||
+      (type === 20 && held === 'gilded_apple') ||
+      def.ai === 'cart' ||
+      def.ai === 'boat' ||
+      !!(flags & FLAG_TAMED)
+    if (!relevant || !this.online) return false
+    // the server decides (the inventory comes back with its answer)
+    this.predict(() => {}, seq => this.network.sendUseMob(seq, Number(mobId)))
+    return true
+  }
+
+  /** the local player was hit from (x, z): damage (after armour), knockback, the sound; tap: a Creative blow */
+  private hitLocal(amount: number, x: number, z: number, blocked: boolean, tap = false) {
+    const c = this.control
+    if (tap) {
+      // pushed back with a cry, red for everyone for a moment (ACT_HURT): no harm
+      if (c.survival.tap()) {
+        c.audio.playEffect('hurt')
+        c.knockback(x, z, 6, 5.5)
+      }
+      return
+    }
+    if (blocked) {
+      c.audio.playEffect('block')
+      c.knockback(x, z, 2.5, 0)
+      return
+    }
+    if (amount <= 0 || c.survival.dead) return
+    const before = c.survival.health
+    c.survival.damage(amount)
+    // the survival cooldown may have swallowed it: no knockback then
+    if (c.survival.health < before) {
+      c.audio.playEffect('hurt')
+      c.knockback(x, z, 6, 5.5)
+    }
+  }
+
+  /** apply now, send with a sequence number, replay until acknowledged */
+  private predict(apply: (inv: Inventory) => void, send: (seq: number) => void) {
+    const seq = ++this.seq
+    apply(this.inventory)
+    this.inventory.changed()
+    this.pending.push({ seq, apply })
+    send(seq)
+  }
+
+  /** an item picked up pops; experience chimes (a little higher or lower each time) */
+  private pickupSound(item: string) {
+    // the item flies into the player
+    this.renderer.pickedUp(item)
+    if (item === XP_ORB) this.control.audio.playEffect('xp', (Math.random() - 0.5) * 700)
+    else this.control.audio.playEffect('pop')
+  }
+
+  /** an inventory screen / hotbar action */
+  invOp(op: InvOp) {
+    if (!this.online) {
+      // (the bag before the room is in: this device's until the room's comes, enterRoom)
+      if (!this.local) return
+      applyInvOp(this.inventory, op, { tableNear: true, cutterNear: true, altar: null, anvilNear: true, grindstoneNear: true, smithingNear: true, chest: null })
+      this.inventory.changed()
+      return
+    }
+    // replays read the chest at that moment (the latest server copy)
+    this.predict(
+      inv => applyInvOp(inv, op, { tableNear: true, cutterNear: true, altar: null, anvilNear: true, grindstoneNear: true, smithingNear: true, chest: this.chest?.slots ?? null }),
+      seq => this.network.sendInv(seq, op)
+    )
+    if (op.op === 'close') this.chest = null
+  }
+
+  /** open the chest at (x, y, z): false when it is not usable (gone, out of reach, refused) */
+  async openChest(x: number, y: number, z: number) {
+    const key = `${x},${y},${z}`
+    if (!this.online) return this.wait()
+    const slots = await this.network.openChest(key)
+    this.chest = slots ? { key, slots: cleanSlots(slots, 54) } : null
+    return !!this.chest
+  }
+
+  /**
+   * right-click a block: till (hoe), strip (axe), bone meal, pick berries (blocks.ts useAction).
+   * False when nothing happens.
+   */
+  /**
+   * The player's own action: the blocks it changes skip the terrain's burst delays and upload queue
+   * (terrain.urgent), so a placed / broken block, a door or a bucket of water shows the next frame.
+   */
+  private own<T>(f: () => T): T {
+    this.terrain.urgent = true
+    try {
+      return f()
+    } finally {
+      this.terrain.urgent = false
+    }
+  }
+
+  /** multiplayer: the cell the player last used (the server's answer for it, a door's other half too, is urgent) */
+  private awaitCell: [number, number, number] | null = null
+  private awaitUntil = 0
+  private awaited(x: number, y: number, z: number) {
+    const c = this.awaitCell
+    if (!c || performance.now() > this.awaitUntil) return false
+    return Math.abs(x - c[0]) <= 1 && Math.abs(y - c[1]) <= 1 && Math.abs(z - c[2]) <= 1
+  }
+
+  useOn(x: number, y: number, z: number) {
+    return this.own(() => this.useOnNow(x, y, z))
+  }
+
+  private useOnNow(x: number, y: number, z: number) {
+    const held = this.inventory.held
+    const id = this.terrain.getBlock(x, y, z)
+    const action = useAction(id, held?.id, x, y, z, (bx, by, bz) => this.terrain.getBlock(bx, by, bz))
+    if (!action) return false
+    if (!this.online) return this.wait()
+    {
+      // till and strip at once (the server decides dry / wet farmland); bone meal and picking wait
+      // for the server's result
+      if (action === 'till') this.terrain.setBlock(x, y, z, B.farmland)
+      if (action === 'strip') this.terrain.setBlock(x, y, z, STRIP[id])
+      // a plant into / out of a pot shows at once (composting is up to chance: the server says)
+      const potting = action === 'pot' && id === B.flower_pot && held ? POTTED.get(held.id) : undefined
+      if (potting) this.terrain.setBlock(x, y, z, potting)
+      const unpotting = action === 'pot' ? POT_PLANT[id] : undefined
+      if (unpotting) this.terrain.setBlock(x, y, z, B.flower_pot)
+      // a door, a lever, picked berries...: the server's answer shows first when it comes
+      this.awaitCell = [x, y, z]
+      this.awaitUntil = performance.now() + 2000
+      this.predict(
+        inv => {
+          if (action === 'till' || action === 'strip') inv.damageHeld(1)
+          else if (action === 'meal' || potting || (action === 'compost' && id !== B.composter_ready)) inv.take(1)
+          else if (unpotting) inv.add(unpotting, 1)
+        },
+        seq => this.network.sendUse(seq, x, y, z)
+      )
+      return true
+    }
+  }
+
+  /** a bucket at cell (x, y, z): scoop up water / lava, pour, fill or empty a cauldron (the server checks in multiplayer) */
+  bucket(x: number, y: number, z: number) {
+    return this.own(() => this.bucketNow(x, y, z))
+  }
+
+  private bucketNow(x: number, y: number, z: number) {
+    const r = bucketUse(this.inventory.held?.id, this.terrain.getBlock(x, y, z))
+    if (!r) return false
+    if (!this.online) return this.wait()
+    this.terrain.setBlock(x, y, z, r.block)
+    this.predict(inv => void swapHeld(inv, r.into), seq => this.network.sendBucket(seq, x, y, z))
+    return true
+  }
+
+  /** the player landed on farmland: it becomes dirt (the server checks) */
+  trample(x: number, y: number, z: number) {
+    if (this.online) this.network.sendTrample(x, y, z)
+  }
+
+  breakBlock(x: number, y: number, z: number, id: number) {
+    this.own(() => this.breakNow(x, y, z, id))
+  }
+
+  private breakNow(x: number, y: number, z: number, id: number) {
+    if (!this.online) return this.local ? this.takeDown(x, y, z) : undefined
+    // apply at once; the server echoes the final block (or corrects us)
+    this.terrain.setBlock(x, y, z, removalResult(this.terrain, x, y, z))
+    this.predict(inv => wearForBreak(inv, id), seq => this.network.sendBreak(seq, x, y, z))
+  }
+
+  placeBlock(x: number, y: number, z: number, id: number) {
+    this.own(() => this.placeNow(x, y, z, id))
+  }
+
+  private placeNow(x: number, y: number, z: number, id: number) {
+    if (!this.online) return this.local ? this.put(x, y, z, id) : undefined
+    this.terrain.setBlock(x, y, z, id)
+    if (isBed(id) && !isBedHead(id)) {
+      const [hx, hz] = bedPartner(id, x, z)
+      this.terrain.setBlock(hx, y, hz, id + (B.bed_head_n - B.bed_foot_n))
+    }
+    this.predict(inv => void consumeForPlace(inv, id), seq => this.network.sendPlace(seq, x, y, z, id))
+  }
+
+  /**
+   * touch aim assist: the hostile creature nearest the crosshair (within 25 degrees) and within reach,
+   * with nothing solid in between; null when there is none. No allocation.
+   */
+  private assistTarget(ray: THREE.Ray, reach: number): string | null {
+    const o = ray.origin
+    const d = ray.direction
+    let best: string | null = null
+    let bestCos = 0.906
+    for (const [id, m] of this.renderer.smoothed) {
+      const def = MOB_DEFS[m.type as keyof typeof MOB_DEFS]
+      if (!def?.hostile || m.dieAt) continue
+      const tx = m.x - o.x
+      const ty = m.y + def.height * 0.5 - o.y
+      const tz = m.z - o.z
+      const dist = Math.hypot(tx, ty, tz)
+      if (dist > reach + def.width * 0.5 || dist < 0.01) continue
+      const cos = (tx * d.x + ty * d.y + tz * d.z) / dist
+      if (cos < bestCos) continue
+      // nothing solid between the eye and the creature
+      let clear = true
+      for (let s = 0.5; s < dist - 0.4 && clear; s += 0.5) {
+        const k = s / dist
+        if (SOLID[this.terrain.getBlock(Math.floor(o.x + tx * k), Math.floor(o.y + ty * k), Math.floor(o.z + tz * k))]) clear = false
+      }
+      if (!clear) continue
+      bestCos = cos
+      best = id
+    }
+    return best
+  }
+
+  attack(mobId: string, crit = false) {
+    if (this.online) this.predict(inv => wearForAttack(inv), seq => this.network.sendAttack(seq, Number(mobId), crit))
+  }
+
+  /** let go of the bow (the server traces the arrow; the browser predicts the arrow used up) */
+  shoot(dx: number, dy: number, dz: number, power: number) {
+    if (this.online)
+      this.predict(
+        inv => {
+          const off = inv.offhand
+          if (off?.id === 'arrow') {
+            off.count--
+            if (off.count <= 0) inv.equip[4] = null
+          } else {
+            const at = inv.slots.findIndex(s => s?.id === 'arrow')
+            if (at < 0) return
+            inv.take(1, at)
+          }
+          inv.damageHeld(1)
+        },
+        seq => this.network.sendShoot(seq, dx, dy, dz, power)
+      )
+  }
+
+  /** a shield up / down */
+  guard(on: boolean) {
+    if (this.online) this.network.sendGuard(on)
+  }
+
+  /** eat the held food; returns its values (hunger is applied by the caller) */
+  eat() {
+    const held = this.inventory.held
+    if (!held || (!FOOD[held.id] && ITEM_REGISTRY.get(held.id)?.use !== 'drink') || !this.online) return null
+    // the prediction gives the instant effects; the server's answer brings the lasting ones
+    let r: ReturnType<typeof eatHeld> = null
+    this.predict(inv => void (r = eatHeld(inv, this.time)), seq => this.network.sendEat(seq))
+    return r
+  }
+
+
+  /** every mob around (the room's), for the minimap */
+  forEachMob(cb: (type: number, x: number, z: number) => void) {
+    this.network.room?.state.mobs?.forEach((m: { type: number; x: number; z: number }) => cb(m.type, m.x, m.z))
+  }
+
+  // ------------------------------------------------------------ frame
+
+  /** the player's boat: a step of its own each frame (rowing.ts), and they go with it */
+  private row(delta: number) {
+    const r = this.rowing
+    const seat = this.control.riding!
+    const rowed = !Number.isNaN(this.pushX)
+    this.rowPush[0] = this.pushX / 10
+    this.rowPush[1] = this.pushZ / 10
+    const snap = this.network.room?.state?.mobs?.get(this.ridingId) as { x: number; z: number } | undefined
+    r.step(this.terrain.world, rowed ? this.rowPush : null, delta, snap ?? null)
+    seat.x = r.x
+    seat.y = r.y + BOAT_SEAT - 0.35
+    seat.z = r.z
+    this.control.followRide()
+    // the oars dip in turn, left and right
+    if (rowed && Math.hypot(r.vx, r.vz) > 1 && (this.rowT -= delta) <= 0) {
+      this.rowT = 0.42
+      this.rowSide = -this.rowSide
+      this.onRow?.(r.x + Math.cos(r.ry) * this.rowSide * 1.5, r.y + 0.3, r.z - Math.sin(r.ry) * this.rowSide * 1.5)
+    }
+  }
+
+  update(delta: number) {
+    const cam = this.camera.position
+    this.signs.update(delta, cam.x, cam.y, cam.z)
+    if (this.boating) this.row(delta)
+    // riding: the body follows the cart as drawn (smoothed)
+    else if (this.riding !== null) {
+      const s = this.renderer.smoothed.get(this.ridingId)
+      if (s) {
+        // one seat object, moved each frame (not a new one per frame); a horse's saddle sits higher than a cart's seat
+        // (0.35: what the control lifts a rider standing in a cart); a boat's rider sits
+        const seat = (this.control.riding ??= { x: 0, y: 0, z: 0, boat: false })
+        seat.x = s.x
+        seat.y = s.y + (s.type === MobType.horse ? 0.62 : 0)
+        seat.z = s.z
+      }
+    }
+    const room = this.network.room
+    if (room) {
+      // health / hunger live in the browser; the server keeps them
+      this.statsTimer += delta
+      if (this.statsTimer >= STATS_EVERY && this.control.active) {
+        this.statsTimer = 0
+        this.network.sendStats(this.control.survival.toJSON())
+      }
+      this.renderer.hurtRecent = this.hurtNetwork
+      this.syncRoomSigns(room.state.signs, delta)
+      this.renderer.update(room.state.mobs ?? null, room.state.items ?? null, delta)
+      return
+    }
+    this.renderer.update(null, null, delta)
+  }
+}

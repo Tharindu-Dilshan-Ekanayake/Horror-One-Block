@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/src/static/favicon.svg" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <meta
+      name="description"
+      content="Build Your Pixel Island: your own island in the sea, block by block. 6 players a map, an island for each that only its player can change, and an event island in the middle. In your browser!"
+    />
+    <title>Build Your Pixel Island</title>
+    <!-- Boxity SDK: loads beside the game's own code (async: on a slow phone it took 2 s, and held the game's script back all that time). The game starts its engine meanwhile and waits for it (window.__sdkLoad) only before its first SDK call (boxity.init in src/main.ts) -->
+    <!-- the player's island as this device last had it (src/saves/home.ts): asked for before the game's code is here,
+         so nothing waits for it (asked for by that code it came 0.2 s later on a slow phone, 2026-12-28) -->
+    <script>
+      window.__home = new Promise(function (done) {
+        try {
+          var r = indexedDB.open('pixel-island-home', 1)
+          r.onupgradeneeded = function () { r.result.createObjectStore('home') }
+          r.onerror = r.onblocked = function () { done({}) }
+          r.onsuccess = function () {
+            var db = r.result
+            try {
+              var g = db.transaction('home').objectStore('home').get('island')
+              g.onsuccess = function () { done({ db: db, last: g.result }) }
+              g.onerror = function () { done({ db: db }) }
+            } catch (e) { done({ db: db }) }
+          }
+        } catch (e) { done({}) }
+      })
+    </script>
+    <script>window.__sdkLoad = new Promise(function (done) { window.__sdkLoaded = done })</script>
+    <!-- (fetchpriority: an async script is fetched at low priority, behind the game's own code: 2 to 2.8 s on a phone on 4G, and the way into a room waits for it) -->
+    <script async fetchpriority="high" src="https://sdk.bloxity.io/v1/legion-sdk.min.js" onload="__sdkLoaded(true)" onerror="__sdkLoaded(false)"></script>
+    <!-- the way into a room (src/network warmJoin) asks these servers first thing: their connections are opened now, while the game's code downloads. Quick Play's server; the matchmaker twice: the SDK asks it without cookies, the Colyseus client with them -->
+    <link rel="preconnect" href="https://build-your-pixel-island.host.bloxity.io" crossorigin />
+    <link rel="preconnect" href="https://play.bloxity.io" crossorigin />
+    <link rel="preconnect" href="https://play.bloxity.io" />
+    <!-- the boot screen: styled from the first byte (the game's stylesheet comes with its script), nothing unstyled shows -->
+    <style>
+      /* no scroll bar: the game's (hidden) page under the boot screen still takes room until its stylesheet arrives */
+      html, body { margin: 0; height: 100%; background: #2a8fcc; overflow: hidden; }
+      body:not(.ready) > :not(#boot):not(script) { visibility: hidden !important; }
+      #boot {
+        position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 12px;
+        box-sizing: border-box; padding-bottom: calc(12vh + env(safe-area-inset-bottom, 0px));
+        color: #fff; font-family: 'Pixelify Sans', 'Trebuchet MS', Verdana, sans-serif; user-select: none; overflow: hidden;
+        transition: opacity 0.6s ease; --p: 4%;
+      }
+      #boot.gone { opacity: 0; pointer-events: none; }
+      #boot .step { z-index: 1; font-size: 15px; color: #fff; min-height: 18px; text-shadow: 1px 1px 0 #0b3a5c, 0 0 6px #0b3a5c99; }
+      /* (not the item tooltip's look: style.css .tip, which comes with the game's stylesheet) */
+      #boot .tip { position: absolute; bottom: calc(3.5vh + env(safe-area-inset-bottom, 0px)); z-index: 1; font-size: 13px; line-height: 1.35; color: #eafaff; text-shadow: 1px 1px 0 #0b3a5c; padding: 0 16px; text-align: center;
+        max-width: none; background: none; border: 0; outline: 0; pointer-events: none; }
+      #boot .fail { z-index: 1; max-width: min(460px, 88vw); font-size: 14px; line-height: 1.5; color: #fff; text-shadow: 1px 1px 0 #0b3a5c; }
+      #boot .fail ul { margin: 0 0 16px; padding-left: 22px; }
+      #boot .fail button { display: block; margin: 0 auto; font: inherit; font-size: 16px; color: #fff; background: #d08a2a; border: 2px solid #000;
+        box-shadow: inset 0 -3px 0 #8a5a16, 0 0 0 2px #6b4a2a; padding: 8px 30px; cursor: pointer; }
+      /* The loading picture, shared with the entering screen (ui/enterScreen.ts; these rules stay with the page): a sunny
+         day, an island in the sea, and on it a villa that builds itself as the game loads (--p: how much is in). Drawn
+         below by window.__scene. Only transforms, opacity and the villa's clip move: nothing heavy for a slow phone. */
+      .scene { position: absolute; inset: 0; overflow: hidden; --w: min(1200px, 122vw, 122vh);
+        background: linear-gradient(#2f93e6 0, #63b9f2 26%, #a9def9 46%, #dff5fd 57%, #63cbe4 57%, #38aadb 61%, #2391cd 72%, #1673b3 88%, #10619c 100%); }
+      .scene canvas { display: block; image-rendering: crisp-edges; image-rendering: pixelated; }
+      .scene .logo { position: absolute; left: 50%; top: calc(6vh + env(safe-area-inset-top, 0px)); width: min(88vw, 78vh, 620px); transform: translateX(-50%); }
+      .scene .sun { position: absolute; left: 80%; top: 12%; width: calc(var(--w) * 0.075); height: calc(var(--w) * 0.075); background: #fffbe0;
+        box-shadow: 0 0 0 calc(var(--w) * 0.012) #fff3b0aa, 0 0 0 calc(var(--w) * 0.03) #fff3b044, 0 0 0 calc(var(--w) * 0.055) #fff3b022; }
+      .scene .clouds { position: absolute; left: -12%; top: 6%; width: calc(var(--w) * 1.7); min-width: 124%; animation: scene-drift 70s linear infinite alternate; }
+      .scene .glints { position: absolute; left: 0; top: 59%; width: max(100%, calc(var(--w) * 1.4)); animation: scene-glint 2.4s ease-in-out infinite alternate; }
+      .scene .isle { position: absolute; left: 50%; top: 57%; width: var(--w); transform: translate(-50%, -64.3%); }
+      .scene .land { width: 100%; }
+      /* (the game cannot start: what to try is written there) */
+      #boot[data-failed] .isle { display: none; }
+      /* (the villa's own part of the land's 240 x 112: 23 .. 79 of its rows), and what is still to come of it */
+      .scene .villa { position: absolute; left: 30%; top: 20.5357%; width: 40%; clip-path: inset(calc(100% - var(--p, 4%)) 0 0 0); transition: clip-path 0.35s ease; }
+      .scene .plan { clip-path: none; opacity: 0.2; }
+      .scene .boat { position: absolute; left: 0.8%; top: 73%; width: 11%; animation: scene-bob 2.6s ease-in-out infinite alternate; }
+      .scene .drop { position: absolute; left: 30%; top: 20.5357%; width: 40%; height: 50%; }
+      .scene .drop::after { content: ''; position: absolute; left: 0; bottom: var(--p, 4%); width: calc(var(--w) * 0.0167); height: calc(var(--w) * 0.0167); background: #f4f1ea;
+        box-shadow: inset calc(var(--w) * -0.0042) calc(var(--w) * -0.0042) 0 #c9c3b8; opacity: 0; transition: bottom 0.35s ease; animation: scene-drop 4.8s linear infinite; }
+      /* (the name is drawn in the picture; this is for who has it read out) */
+      #boot h1 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+      .scene-bar { z-index: 1; width: min(340px, 74vw); height: 14px; background: #0b3a5c; border: 2px solid #06263d; box-shadow: 0 0 0 2px #fff; position: relative; overflow: hidden; }
+      .scene-bar > div { height: 100%; width: 4%; background: linear-gradient(#c8f58a, #7fd14b 55%, #4f9e2c); transition: width 0.35s ease; }
+      .scene-bar::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, #0000, #fff5, #0000); animation: scene-shine 1.4s linear infinite; }
+      @keyframes scene-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+      @keyframes scene-drift { from { transform: translateX(0); } to { transform: translateX(9%); } }
+      @keyframes scene-glint { from { opacity: 0.35; transform: translateX(0); } to { opacity: 0.9; transform: translateX(-1%); } }
+      @keyframes scene-bob { from { transform: translateY(0) rotate(-1.5deg); } to { transform: translateY(7%) rotate(1.5deg); } }
+      /* a block at a time comes down onto the villa (across it: vw of the picture's own width) */
+      @keyframes scene-drop {
+        0% { transform: translate(calc(var(--w) * 0.06), calc(var(--w) * -0.14)); opacity: 0; animation-timing-function: ease-in; }
+        4% { opacity: 1; }
+        20% { transform: translate(calc(var(--w) * 0.06), 0); opacity: 1; }
+        24.9% { transform: translate(calc(var(--w) * 0.06), 0); opacity: 0; }
+        25% { transform: translate(calc(var(--w) * 0.27), calc(var(--w) * -0.14)); opacity: 0; animation-timing-function: ease-in; }
+        29% { opacity: 1; }
+        45% { transform: translate(calc(var(--w) * 0.27), 0); opacity: 1; }
+        49.9% { transform: translate(calc(var(--w) * 0.27), 0); opacity: 0; }
+        50% { transform: translate(calc(var(--w) * 0.14), calc(var(--w) * -0.14)); opacity: 0; animation-timing-function: ease-in; }
+        54% { opacity: 1; }
+        70% { transform: translate(calc(var(--w) * 0.14), 0); opacity: 1; }
+        74.9% { transform: translate(calc(var(--w) * 0.14), 0); opacity: 0; }
+        75% { transform: translate(calc(var(--w) * 0.32), calc(var(--w) * -0.14)); opacity: 0; animation-timing-function: ease-in; }
+        79% { opacity: 1; }
+        95% { transform: translate(calc(var(--w) * 0.32), 0); opacity: 1; }
+        99.9% { transform: translate(calc(var(--w) * 0.32), 0); opacity: 0; }
+      }
+      /* a phone held sideways: little room up and down */
+      @media (max-height: 430px) {
+        #boot { gap: 7px; padding-bottom: 10vh; }
+        #boot .tip { bottom: 1.5vh; font-size: 12px; }
+        .scene .logo { top: 3vh; }
+        .scene .isle, .scene .glints { margin-top: -3vh; }
+      }
+      /* held upright: the sun and the clouds under the name */
+      @media (max-aspect-ratio: 3/4) {
+        .scene .logo { top: calc(11vh + env(safe-area-inset-top, 0px)); }
+        .scene .sun { left: 74%; top: 27%; }
+        .scene .clouds { top: 27%; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .scene-bar::after, .scene .clouds, .scene .glints, .scene .boat { animation: none; }
+        .scene .drop { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="boot" aria-live="polite">
+      <h1>Build Your Pixel Island</h1>
+      <div class="bar scene-bar"><div></div></div>
+      <div class="step">Loading...</div>
+      <div class="tip"></div>
+    </div>
+    <script>
+      // the loading picture (the rules above): pixels on small canvases, sharp at any size, no image to fetch.
+      // Plain old JavaScript: it runs before the game's code, in any browser. Returns the element, drawn; the
+      // entering screen (ui/enterScreen.ts) asks for one of its own
+      window.__scene = function () {
+        var scene = document.createElement('div'), isle = document.createElement('div')
+        scene.className = 'scene'
+        isle.className = 'isle'
+        function add(to, tag, cls) { var e = document.createElement(tag); e.className = cls; to.appendChild(e); return e }
+        /** a canvas of w x h pixels, drawn by f(r): r(x, y, w, h, colour) */
+        function px(to, cls, w, h, f) {
+          var c = add(to, 'canvas', cls), g
+          c.width = w; c.height = h
+          g = c.getContext('2d')
+          if (g) f(function (x, y, w, h, col) { g.fillStyle = col; g.fillRect(x, y, w, h) })
+        }
+        /** always the same "random" number for a pixel */
+        function rnd(x, y) { var s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return s - Math.floor(s) }
+        function pick(a, x, y) { return a[Math.floor(rnd(x, y) * a.length)] }
+
+        add(scene, 'i', 'sun')
+        px(scene, 'clouds', 400, 70, function (r) {
+          // blocky clouds, flat as the game's: x, y, then the width of each row
+          var all = [[10, 26, 16, 34, 46, 40], [84, 2, 22, 40, 30], [272, 38, 20, 38, 52, 44], [338, 6, 18, 44, 56, 36], [384, 46, 14, 26, 20], [66, 52, 14, 24, 18]]
+          for (var k = 0; k < all.length; k++)
+            for (var c = all[k], i = 2; i < c.length; i++) {
+              var x = c[0] + Math.floor(rnd(k, i) * 9) - (c[i] >> 2), y = c[1] + (i - 2) * 4
+              r(x, y, c[i], 4, i === c.length - 1 ? '#dcf0fb' : '#ffffff')
+              r(x + c[i] - 6, y + 2, 6, 2, '#e8f6fd')
+            }
+        })
+        px(scene, 'glints', 400, 52, function (r) {
+          for (var i = 0; i < 70; i++) {
+            var y = Math.floor(Math.pow(rnd(i, 1), 1.2) * 51)
+            r(Math.floor(rnd(i, 2) * 396), y, 3 + Math.floor(rnd(i, 3) * (4 + y / 8)), 1, i % 3 ? '#ffffff66' : '#bff0ff99')
+          }
+        })
+
+        // the name in blocks: grass on top, sand under it. A letter is 7 rows of 5 bits
+        px(scene, 'logo', 356, 92, function (r) {
+          var L = { A: [14, 17, 17, 31, 17, 17, 17], B: [30, 17, 17, 30, 17, 17, 30], D: [30, 17, 17, 17, 17, 17, 30], E: [31, 16, 16, 30, 16, 16, 31], I: [31, 4, 4, 4, 4, 4, 31], L: [16, 16, 16, 16, 16, 16, 31], N: [17, 25, 21, 19, 17, 17, 17],
+            O: [14, 17, 17, 17, 17, 17, 14], P: [30, 17, 17, 30, 16, 16, 16], R: [30, 17, 17, 30, 20, 18, 17], S: [15, 16, 16, 14, 1, 1, 30], U: [17, 17, 17, 17, 17, 17, 14], X: [17, 10, 4, 4, 4, 10, 17], Y: [17, 17, 10, 4, 4, 4, 4] }
+          /** text at (x0, y0), s pixels a block; three goes: a shadow, the edge, the face */
+          function write(text, x0, y0, s, face, edge) {
+            for (var go = 0; go < 3; go++)
+              for (var i = 0, at = x0; i < text.length; i++) {
+                var c = text.charAt(i), g = L[c], thin = c === 'I' ? 1 : 0
+                if (g) for (var y = 0; y < 7; y++) for (var x = thin; x < 5 - thin; x++) if (g[y] & (16 >> x)) {
+                  var X = at + (x - thin) * s, Y = y0 + y * s
+                  if (go === 0) r(X - 2, Y + 4, s + 4, s + 4, '#0b3a5c55')
+                  else if (go === 1) r(X - 2, Y - 2, s + 4, s + 6, edge)
+                  else face(X, Y, s, y, i * 5 + x)
+                }
+                at += g ? (5 - 2 * thin) * s + 6 : 2 * s + 4
+              }
+          }
+          write('BUILD YOUR', 62, 5, 4, function (X, Y, s, y) { r(X, Y, s, s, y > 4 ? '#d3e9f7' : '#ffffff') }, '#17568a')
+          write('PIXEL ISLAND', 13, 47, 5, function (X, Y, s, y, n) {
+            r(X, Y, s, s, y < 3 ? '#ffe9a6' : y < 5 ? '#ffd873' : '#f9bd4b')
+            if (rnd(n, y) > 0.6) r(X + 1, Y + 2, 2, 1, y < 5 ? '#fff6d8' : '#ffd873')
+            if (!y) { r(X, Y, s, 4, '#6cc644'); r(X, Y, s, 1, '#a5ec7a'); r(X + (n % 4), Y + 4, 2, 1, '#6cc644') }
+          }, '#6b3d12')
+        })
+
+        scene.appendChild(isle)
+        px(isle, 'land', 240, 112, function (r) {
+          var x, y, k, i
+          /** a flat round of land, in steps of two pixels */
+          function round(cy, rx, ry, f) {
+            for (y = Math.ceil(cy - ry); y < cy + ry; y++) {
+              var t = (y + 0.5 - cy) / ry, w = Math.round((rx * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t), 2.6)), 0.6)) / 2) * 2
+              f(120 - w, y, w * 2)
+            }
+          }
+          // other islands far off
+          r(2, 69, 26, 3, '#8fc9a8'); r(8, 67, 13, 2, '#8fc9a8'); r(12, 62, 1, 5, '#a9a08c'); r(9, 61, 7, 1, '#7fbd96'); r(0, 71, 30, 1, '#e9e3bd')
+          r(208, 69, 30, 3, '#8fc9a8'); r(218, 66, 14, 3, '#8fc9a8'); r(222, 60, 6, 6, '#dfe6e6'); r(221, 59, 8, 1, '#b9c4c6'); r(205, 71, 35, 1, '#e9e3bd')
+          // shallow water, foam, the beach
+          round(86, 119, 21, function (x, y, w) { if (y > 72) r(x, y, w, 1, '#54cfe0') })
+          round(85.5, 114, 18, function (x, y, w) { if (y > 72) r(x, y, w, 1, y % 3 ? '#7fe3ea' : '#a5f0f0') })
+          round(84, 110, 16.5, function (x, y, w) { r(x, y, w, 1, '#ffffff') })
+          round(83, 108, 16, function (x, y, w) { r(x, y, w, 1, y > 94 ? '#d9bd84' : '#f2dda6') })
+          for (i = 0; i < 260; i++) {
+            x = 14 + Math.floor(rnd(i, 5) * 212); y = 70 + Math.floor(rnd(i, 6) * 27)
+            if (Math.pow(Math.abs(x - 119) / 106, 1.8) + Math.pow(Math.abs(y - 83) / 15.5, 2.6) < 0.96) r(x, y, 2, 1, i % 2 ? '#e6cc90' : '#fbecc0')
+          }
+          // the lawn, a block high over the beach
+          round(82, 97, 12.5, function (x, y, w) { r(x, y, w, 1, '#7a5230') })
+          round(80, 97, 12.5, function (x, y, w) { r(x, y, w, 1, y > 89 ? '#4c9a2e' : '#6cc644') })
+          for (y = 68; y < 90; y++)
+            for (x = 24; x < 216; x += 2) if (rnd(x, y) > 0.62 && Math.pow(Math.abs(x - 119) / 95, 1.8) + Math.pow(Math.abs(y - 79.5) / 12, 2.6) < 0.95) r(x, y, 2, 1, pick(['#7bd552', '#5eb83a', '#74cf4b'], x, y + 9))
+          /** a palm: its foot at (x, y), h high, leaning by l */
+          function palm(x, y, h, l) {
+            for (k = 0; k < h; k++) {
+              var dx = Math.round((l * k * k) / (h * h))
+              r(x + dx, y - k, 3, 1, k % 3 ? '#9a6b3c' : '#7c5229'); r(x + dx, y - k, 1, 1, '#b98a54')
+            }
+            var tx = x + l + 1, ty = y - h
+            // (its leaves: out and down from the top, a step at a time)
+            var leaf = [[-1, 0, 16, 3], [1, 0, 16, 3], [-1, 0, 13, 9], [1, 0, 13, 9], [-1, -2, 10, -1], [1, -2, 10, -1], [-1, 1, 7, 11], [1, 1, 7, 11]]
+            for (k = 0; k < leaf.length; k++)
+              for (var j = 0; j < leaf[k][2]; j++) {
+                var u = j / leaf[k][2], ly = ty + leaf[k][1] + Math.round((leaf[k][3] + 4) * u * u - 4 * u)
+                r(tx + leaf[k][0] * j, ly, 1, u > 0.8 ? 1 : 3, k % 4 < 2 ? '#3f9a35' : '#4fae3e'); r(tx + leaf[k][0] * j, ly, 1, 1, '#83dc5f')
+              }
+            r(tx - 2, ty + 2, 2, 2, '#6b4423'); r(tx + 1, ty + 2, 2, 2, '#7c5229')
+          }
+          function flower(x, y, c) { r(x, y, 1, 3, '#2f7d27'); r(x - 1, y - 2, 3, 2, c); r(x, y - 1, 1, 1, '#ffe27a') }
+          function lamp(x, y) { r(x, y - 5, 2, 5, '#2c2f36'); r(x, y - 5, 2, 2, '#ffe9a8') }
+          palm(56, 74, 27, -4)
+          palm(186, 76, 36, 5)
+          palm(202, 80, 25, 6)
+          // the plan of the villa, on the ground before it is built
+          r(72, 78, 96, 1, '#ffffff66')
+          // the drive and the car
+          for (x = 30; x < 70; x += 4) for (y = 80; y < 88; y += 2) r(x + (y % 4), y, 3, 1, '#d8c9a6')
+          r(36, 77, 20, 5, '#f07a1e'); r(40, 73, 11, 4, '#f07a1e'); r(41, 74, 4, 3, '#bfeaf7'); r(46, 74, 4, 3, '#bfeaf7'); r(36, 77, 20, 1, '#ffa04d'); r(36, 81, 20, 1, '#b85510')
+          r(38, 80, 4, 4, '#23252b'); r(50, 80, 4, 4, '#23252b'); r(39, 81, 2, 2, '#c9ced6'); r(51, 81, 2, 2, '#c9ced6'); r(35, 78, 1, 2, '#ffe9a8'); r(56, 78, 1, 2, '#e23b3b')
+          // the path from the door to the beach
+          for (y = 81, k = 0; y < 98; y += 3, k++) { r(112 - k, y, 13 + k, 2, '#eadfc4'); r(112 - k, y + 2, 13 + k, 1, y > 90 ? '#c9ab72' : '#4c9a2e'); r(118 + (k % 2 ? 2 : -3), y, 1, 2, '#cdbf9f') }
+          lamp(106, 84); lamp(129, 84); lamp(101, 91); lamp(134, 91)
+          // the pool, its deck, a parasol and a deck chair
+          r(140, 82, 46, 10, '#f3ead6'); r(140, 91, 46, 2, '#c9bda0'); r(143, 84, 40, 6, '#2fb4e6'); r(143, 84, 40, 1, '#1c8cc0'); r(148, 86, 7, 1, '#a5ecfb'); r(160, 88, 9, 1, '#a5ecfb'); r(172, 86, 6, 1, '#a5ecfb')
+          r(192, 77, 1, 11, '#f7f2e6'); r(185, 76, 15, 2, '#ff8a3c'); r(187, 74, 11, 2, '#ffb070'); r(190, 73, 5, 1, '#ff8a3c'); r(189, 76, 3, 2, '#fff4e2'); r(195, 76, 3, 2, '#fff4e2')
+          r(188, 87, 10, 1, '#ffffff'); r(196, 84, 2, 3, '#ffffff'); r(188, 88, 1, 2, '#cfc7b4'); r(196, 88, 1, 2, '#cfc7b4')
+          // flowers
+          var f = [[62, 88, '#ff5d5d'], [70, 85, '#ffffff'], [78, 90, '#ffb52e'], [88, 87, '#ff7fc0'], [95, 90, '#6fa8ff'], [33, 78, '#ff7fc0'], [204, 86, '#ff5d5d'], [208, 82, '#ffffff'], [84, 83, '#ffffff'], [66, 80, '#ff5d5d']]
+          for (k = 0; k < f.length; k++) flower(f[k][0], f[k][1], f[k][2])
+          // the player, a block in hand
+          r(74, 74, 5, 5, '#8a5a3a'); r(75, 76, 4, 3, '#e8b48a'); r(73, 79, 7, 5, '#8fdc3c'); r(80, 79, 4, 2, '#e8b48a'); r(74, 84, 2, 4, '#7d6a58'); r(77, 84, 2, 4, '#7d6a58'); r(83, 76, 4, 4, '#f4f1ea'); r(83, 79, 4, 1, '#c9c3b8'); r(86, 76, 1, 4, '#c9c3b8')
+          // the dock
+          for (x = 27; x < 48; x += 6) r(x, 93, 2, 6, '#6b4423'); r(25, 91, 25, 2, '#c1925b'); r(25, 93, 25, 1, '#7c5229'); for (x = 28; x < 50; x += 4) r(x, 91, 1, 2, '#9a6b3c'); r(26, 87, 1, 4, '#7c5229'); r(25, 86, 3, 2, '#ffe9a8')
+        })
+
+        function villa(r) {
+          // (0, 0) here is (72, 23) of the land; the ground is at y 55
+          var x, y
+          var wood = ['#8a5230', '#7d4928', '#945a36'], wall = '#f4f1ea', shade = '#d3cdc2'
+          /** a wall of glass in black frames, a room behind it */
+          function glass(x0, y0, w, h) {
+            r(x0, y0, w, h, '#8fd3ee'); r(x0, y0 + h - 4, w, 4, '#c79a6a')
+            for (var i = 0; i < w - 3; i += 7) { r(x0 + i + 4, y0 + 2, 1, 2, '#e8faff'); r(x0 + i + 3, y0 + 4, 1, 2, '#e8faff'); r(x0 + i + 2, y0 + 6, 1, 1, '#c9f0fc') }
+            for (i = 0; i <= w; i += 7) r(x0 + Math.min(i, w - 1), y0, 1, h, '#2a2d34')
+            for (i = 0; i <= h; i += 6) r(x0, y0 + Math.min(i, h - 1), w, 1, '#2a2d34')
+          }
+          function planks(x0, y0, w, h) { for (y = 0; y < h; y++) for (x = 0; x < w; x += 4) r(x0 + x, y0 + y, Math.min(4, w - x), 1, y % 3 === 2 ? '#5c331b' : wood[Math.floor(rnd(x, y - (y % 3)) * 3)]) }
+          /** a flat roof: its edge light, the light strip under it */
+          function slab(x0, y0, w) { r(x0, y0, w, 5, wall); r(x0, y0, w, 1, '#ffffff'); r(x0, y0 + 3, w, 1, '#ffd67a'); r(x0, y0 + 4, w, 1, shade) }
+          // upstairs
+          planks(17, 8, 17, 17)
+          glass(34, 8, 36, 17)
+          r(70, 8, 9, 17, wall); r(77, 8, 2, 17, shade)
+          r(41, 10, 3, 3, '#ffcf6b'); r(56, 10, 3, 3, '#ffcf6b')
+          r(46, 20, 10, 3, '#f4f1ea'); r(46, 18, 2, 3, '#e3ddd0')
+          slab(11, 3, 74)
+          // (a sun roof on top)
+          for (x = 24; x < 48; x += 8) { r(x, 1, 7, 2, '#26406b'); r(x, 1, 7, 1, '#4d74b3') }
+          // the balcony
+          r(2, 19, 15, 1, '#ffffff'); for (x = 2; x < 17; x += 3) r(x, 20, 1, 5, '#ffffff')
+          r(6, 21, 6, 4, '#4faa3f'); r(7, 19, 4, 2, '#6cc850')
+          slab(0, 25, 96)
+          // downstairs: a stone wall with green on it, glass, the door, wood, a terrace under the roof
+          for (y = 30; y < 55; y++) for (x = 8; x < 22; x += 3) r(x, y, Math.min(3, 22 - x), 1, y % 4 === 3 ? '#6d7079' : pick(['#8f939c', '#9ba0a9', '#858992'], x, y >> 2))
+          for (y = 30; y < 55; y += 2) for (x = 17; x < 24; x += 2) r(x, y, 2, 2, pick(['#3f9a35', '#54b843', '#7bd65a'], x, y))
+          glass(24, 30, 15, 25)
+          r(39, 30, 13, 25, wall); r(41, 35, 9, 20, '#2a2d34'); r(42, 36, 7, 19, '#5f7f8f'); r(43, 37, 2, 9, '#a9d3e2'); r(47, 45, 1, 3, '#ffd67a'); r(43, 32, 5, 1, '#ffd67a')
+          glass(52, 30, 22, 25)
+          r(56, 32, 3, 3, '#ffcf6b'); r(67, 32, 3, 3, '#ffcf6b'); r(60, 47, 10, 4, '#f4f1ea'); r(60, 44, 3, 4, '#e3ddd0')
+          planks(74, 30, 8, 25)
+          r(82, 30, 9, 25, '#5a7f92'); r(82, 30, 9, 3, '#41606f'); r(84, 46, 5, 9, '#4faa3f'); r(85, 43, 3, 4, '#6cc850')
+          planks(90, 30, 5, 25)
+          // the hedge with its roses
+          for (y = 50; y < 56; y += 2) for (x = 24; x < 38; x += 2) r(x, y, 2, 2, pick(['#3f9a35', '#4aa93b', '#2f8429', '#ff5d7a'], x + 3, y))
+          for (y = 50; y < 56; y += 2) for (x = 54; x < 74; x += 2) r(x, y, 2, 2, pick(['#3f9a35', '#4aa93b', '#2f8429', '#ff5d7a', '#4aa93b'], x, y))
+        }
+        px(isle, 'villa plan', 96, 56, villa)
+        px(isle, 'villa', 96, 56, villa)
+        add(isle, 'i', 'drop')
+        px(isle, 'boat', 22, 17, function (r) {
+          r(10, 0, 1, 12, '#7c5229'); r(11, 1, 5, 3, '#ffffff'); r(11, 4, 7, 3, '#ffffff'); r(11, 7, 9, 3, '#eef6fa'); r(5, 3, 4, 3, '#ff8a3c'); r(3, 6, 6, 3, '#ff8a3c')
+          r(1, 11, 20, 2, '#c98f55'); r(2, 13, 18, 2, '#a36c38'); r(4, 15, 14, 1, '#7c4d24'); r(3, 16, 16, 1, '#ffffff99')
+        })
+        return scene
+      }
+      document.getElementById('boot').insertBefore(window.__scene(), document.getElementById('boot').firstChild)
+    </script>
+    <script>
+      // a tip while it loads, and the bar creeping on until the game takes it over (src/boot.ts)
+      ;(function () {
+        var tips = [
+          'Tip: your island is yours alone: nobody else can break what you build',
+          'Tip: your island comes with you: it is there again in whichever map you join',
+          'Tip: the inventory has every block: modern panels, LED lights, cars, sofas and more',
+          'Tip: double-tap Jump to fly',
+          'Tip: your island saves by itself: just build',
+          'Tip: Invite Friends in the pause menu brings your friends into your server',
+          'Tip: lamps and lanterns light up your island at night'
+        ]
+        var b = document.getElementById('boot')
+        b.querySelector('.tip').textContent = tips[Math.floor(Math.random() * tips.length)]
+        var bar = b.querySelector('.bar > div'), w = 4
+        window.__bootTimer = setInterval(function () { w += (42 - w) * 0.06; bar.style.width = w.toFixed(1) + '%'; b.style.setProperty('--p', w.toFixed(1) + '%') }, 120)
+        // the game cannot start: say why and what to try, instead of a bar that never fills (src/boot.ts
+        // calls it when 3D graphics fail; below, a browser too old to read the game's code). Plain old
+        // JavaScript on purpose: it has to run in any browser.
+        window.__bootFail = function (why) {
+          if (b.getAttribute('data-failed')) return
+          b.setAttribute('data-failed', '1')
+          clearInterval(window.__bootTimer)
+          var gone = [b.querySelector('.bar'), b.querySelector('.tip')]
+          for (var i = 0; i < gone.length; i++) if (gone[i]) gone[i].parentNode.removeChild(gone[i])
+          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run Build Your Pixel Island.'
+          var help = why === 'webgl'
+            ? ['Turn on hardware acceleration in the browser settings', 'Update the browser (Chrome, Edge, Safari or Firefox)', 'Close other tabs and apps, then reload', 'Or try another browser or device']
+            : ['Update the browser to its newest version', 'Or open the game in Chrome, Edge, Safari or Firefox', 'On a phone or tablet: update the system (iOS 15 or newer, a recent Android)']
+          var box = document.createElement('div')
+          box.className = 'fail'
+          box.innerHTML = '<ul><li>' + help.join('</li><li>') + '</li></ul><button type="button">Reload</button>'
+          box.querySelector('button').onclick = function () { location.reload() }
+          b.appendChild(box)
+        }
+        // no modules at all: none of the game can run
+        if (!('noModule' in document.createElement('script'))) window.__bootFail('old')
+        // an error of the game's own code before it even started (it could not be read, or a built-in it
+        // needs is missing): an older browser. Errors after the start are left to the game.
+        window.addEventListener('error', function (e) {
+          if (document.body.classList.contains('ready') || (performance.getEntriesByName && performance.getEntriesByName('mb:main').length)) return
+          if (e && e.filename && e.filename.indexOf(location.origin) === 0) window.__bootFail('old')
+        })
+      })()
+    </script>
+    <script type="module" src="./src/main.ts"></script>
+    <!-- the pause menu (Esc). There is no title page: the game opens in a server (src/ui/index.ts) -->
+    <div class="menu hidden">
+      <div class="menu-title">PAUSED</div>
+      <div id="menu-room" class="menu-room"></div>
+      <div id="player-badge" class="player-badge hidden">
+        <img id="player-pfp" class="player-pfp" alt="" />
+        <span id="player-initial" class="player-pfp player-initial hidden"></span>
+        <span id="player-name"></span>
+        <span class="player-guest">Guest</span>
+        <span id="player-gems" class="player-gems hidden"></span>
+      </div>
+      <button id="play" class="button">Resume</button>
+      <button id="invite-friends" class="button hidden" title="Your Boxity friends, or a code to send: up to 6 players">Invite Friends</button>
+      <div class="menu-row options-row">
+        <button id="setting" class="button">Options...</button>
+        <button id="exit-solo" class="button hidden">Save and Exit</button>
+      </div>
+    </div>
+
+  </body>
+</html>
