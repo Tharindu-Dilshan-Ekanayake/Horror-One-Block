@@ -35,7 +35,7 @@ monsters, and the nights bring the rest.
 
 - **The lobby** (`server/src/sim/lobby.ts` the plaza and the pads' rules, `server/src/rooms/LobbyRoom.ts` up to 16 players,
   `client/src/horror/lobby.ts` the page): a small plaza at dusk, seen from behind one's own avatar. Four PLAY pads: the
-  first on one chooses the party's size (1 to 5) and it leaves 3 s after the last seat is taken, or after 30 s; the
+  first on one chooses the party's size (1 to 16) and it leaves 3 s after the last seat is taken, or after 30 s; the
   host's page makes the world and the others follow its code. Without a server the lobby still opens, for playing alone.
   Its light is in the floor: nothing tall stands before the pads. `?menu` opens the plain menu instead (also what comes
   when the lobby cannot load).
