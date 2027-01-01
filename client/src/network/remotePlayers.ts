@@ -8,7 +8,7 @@ import NameTags from './nameTags'
 import { addHeldLight, heldGlow } from '../voxel/heldLight'
 import { Track, type Pose } from './interp'
 import { frameNow, isMobile, uploadFirst } from '../utils'
-import { ROOM_SEATS } from '../../../server/src/sim/plots.ts'
+import { HORROR_SEATS } from '../../../server/src/sim/plots.ts'
 
 // Rendering for other players.
 //  - Everybody without a dressed avatar: 2 instanced meshes (body + head) = 2 draw calls, none while nobody is one.
@@ -16,7 +16,7 @@ import { ROOM_SEATS } from '../../../server/src/sim/plots.ts'
 //    Boxity avatar instead; the box instance is hidden for them.
 // Each player also owns a lightweight Group (no draw call) at their feet that
 // carries the rig and chat bubbles.
-const MAX_PLAYERS = ROOM_SEATS
+const MAX_PLAYERS = HORROR_SEATS
 const BODY_HEIGHT = 1.35
 const HEAD_SIZE = 0.45
 const EYE_HEIGHT = SHARED_EYE
@@ -41,7 +41,7 @@ const ANIMATE_FAR = { LOW: 16, MEDIUM: 40, HIGH: 40 } as const
  * frame rate holds), down one when it is near them. Never more than HARD_MAX, never fewer than the
  * preset's own number while there is room.
  */
-const HARD_MAX = { LOW: 10, MEDIUM: 16, HIGH: 24 } as const
+const HARD_MAX = { LOW: 16, MEDIUM: 16, HIGH: 24 } as const
 const CALL_BUDGET = isMobile ? 80 : 150
 const TRI_BUDGET = { LOW: 100_000, MEDIUM: 300_000, HIGH: 300_000 } as const
 /**
@@ -483,7 +483,7 @@ export default class RemotePlayers {
     this.peakCalls = this.peakTris = 0
     const triBudget = TRI_BUDGET[preset.name]
     // (never fewer than a room's other players: everyone keeps their real avatar, the user 2026-12-16)
-    const floor = Math.min(base, ROOM_SEATS - 1)
+    const floor = Math.min(base, HORROR_SEATS)
     if (base === 0) this.dressCap = 0
     else if (calls > CALL_BUDGET * 0.92 || tris > triBudget * 0.92 || quality.fps < 45) this.dressCap = Math.max(floor, this.dressCap - 1)
     else if (calls < CALL_BUDGET - 14 && tris < triBudget * 0.8 && quality.fps >= 55 && wearing >= this.dressCap) this.dressCap = Math.min(hard, this.dressCap + 1)

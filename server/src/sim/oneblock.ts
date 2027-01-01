@@ -9,7 +9,7 @@
  * what comes next; GameSession puts it into the world (blocks, chests, creatures, waves).
  *
  * Single player has one block (owner ''); in multiplayer every player gets their own, by their player
- * key, ISLE_GAP blocks from the first one (five of them: slotCell). They build one island together:
+ * key, ISLE_GAP blocks from each other round the first one (ISLE_SLOTS of them: slotCell). They build one island together:
  * everyone may build, break and open anything, and help each other (sim/horror.ts: what the night brings).
  *
  * Also here: a chest from the block is common, rare or epic (CHEST_ROLLS); the creature that comes
@@ -57,8 +57,14 @@ for (const [r, dy] of [[1, 0], [1, 1], [2, 0], [2, 1], [3, 0], [3, 1], [1, -1], 
   REWARD_CELLS.push(group)
 }
 
-/** island slots: the first block in the middle, the others round it */
-const SLOTS: [number, number][] = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]
+/** island slots: the first block in the middle, the others round it, nearest first (a saved island keeps its place) */
+const SLOTS: [number, number][] = [
+  [0, 0], [1, 0], [-1, 0], [0, 1], [0, -1],
+  [1, 1], [-1, 1], [1, -1], [-1, -1],
+  [2, 0], [-2, 0], [0, 2], [0, -2],
+  [2, 1], [-2, -1], [-1, 2]
+]
+/** (HORROR_SEATS of plots.ts) */
 export const ISLE_SLOTS = SLOTS.length
 
 /** where slot n's block is */
@@ -69,7 +75,11 @@ export const slotCell = (n: number): [number, number, number] => {
 }
 
 /** could (x, y, z) be a player's block (a browser's guess: it then waits for the world to say what comes) */
-export const isIsleCell = (x: number, y: number, z: number) => y === ISLE_Y && ((z === 0 && (x === 0 || x === ISLE_GAP || x === -ISLE_GAP)) || (x === 0 && (z === ISLE_GAP || z === -ISLE_GAP)))
+export const isIsleCell = (x: number, y: number, z: number) => {
+  if (y !== ISLE_Y) return false
+  for (const s of SLOTS) if (s[0] * ISLE_GAP === x && s[1] * ISLE_GAP === z) return true
+  return false
+}
 
 /** block name -> id (coloured blocks are not in B) */
 const BLOCK_ID = new Map<string, number>()

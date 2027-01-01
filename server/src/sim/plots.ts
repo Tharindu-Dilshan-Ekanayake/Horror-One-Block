@@ -24,6 +24,8 @@ import { B } from './content/ids.ts'
 
 /** players a room seats, each with an island */
 export const ROOM_SEATS = 6
+/** One Block Horror: the most in one lobby (sim/lobby.ts) and in one world, each with a block (sim/oneblock.ts) */
+export const HORROR_SEATS = 16
 /**
  * the hotbar a player with nothing gets on joining (new to the game): blocks to build with at once,
  * without opening the inventory first (the user, 2026-12-16). A modern house (the user, 2026-12-28): a clean

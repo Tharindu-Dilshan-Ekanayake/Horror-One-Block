@@ -71,7 +71,7 @@ const ON_WAY = 'On the way...'
 /** the page is the One Block horror (a title menu, no islands made ahead), not the pixel islands */
 const HORROR = !wantsIsles()
 /** its rooms seat this many (the server: sim/oneblock.ts ISLE_SLOTS) */
-const PARTY_SEATS = 5
+const PARTY_SEATS = 16
 /** a horror world's connection lost: joined again this many times, then the title menu */
 const BACK_TRIES = 5
 /** the horror's void: below this a player has fallen off, and it costs this much */

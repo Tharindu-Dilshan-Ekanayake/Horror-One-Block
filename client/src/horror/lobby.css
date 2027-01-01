@@ -142,7 +142,7 @@ body.mobile:not(.portrait) .lb-side { flex-flow: row wrap; width: 110px; top: ca
 /* a pad's panel */
 .lb-box .hz-n { color: #26242b; text-shadow: none; }
 .lb-what { margin: 0; text-align: center; font-size: 1.15rem; }
-.lb-seats { display: flex; justify-content: center; gap: 8px; height: 38px; }
+.lb-seats { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 3px; min-height: 38px; }
 .lb-seats i { position: relative; width: 34px; height: 34px; background: #26242b; }
 .lb-seats i::after { content: ''; position: absolute; left: 9px; top: 5px; width: 16px; height: 13px; background: #cfcdd6; box-shadow: -4px 17px 0 0 #cfcdd6, 4px 17px 0 0 #cfcdd6; }
 .lb-box .hz-btn.lb-start { min-height: 54px; font-size: 1.4rem; color: #fff; text-shadow: 2px 2px 0 #1c3a12; background: #4f9a3a; box-shadow: inset 0 3px 0 #8fd077, inset 0 -4px 0 #2f6420; }

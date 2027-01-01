@@ -11,7 +11,7 @@
  * Every visual feature asks this store before rendering.
  */
 import { isMobile, screenSize } from '../utils'
-import { ROOM_SEATS } from '../../../server/src/sim/plots.ts'
+import { HORROR_SEATS } from '../../../server/src/sim/plots.ts'
 
 export type Quality = 'LOW' | 'MEDIUM' | 'HIGH'
 
@@ -71,9 +71,9 @@ export type QualityPreset = {
 }
 
 const PRESETS: Record<Quality, QualityPreset> = {
-  LOW: { name: 'LOW', dpr: 1, renderDistance: 4, maxDistance: 5, lodChunks: 3, meshMargin: 0.15, dressedAvatars: ROOM_SEATS - 1, plantDistance: 24, grass: false, flowers3d: false, avatarDistance: 16, regionRebuilds: 1 },
-  MEDIUM: { name: 'MEDIUM', dpr: 1.5, renderDistance: 6, maxDistance: 8, lodChunks: 4, meshMargin: 0.5, dressedAvatars: ROOM_SEATS - 1, plantDistance: 40, grass: false, flowers3d: true, avatarDistance: 28, regionRebuilds: 3 },
-  HIGH: { name: 'HIGH', dpr: 2, renderDistance: 8, maxDistance: 8, lodChunks: 6, meshMargin: 0.5, dressedAvatars: 10, plantDistance: 64, grass: true, flowers3d: true, avatarDistance: 40, regionRebuilds: 8 }
+  LOW: { name: 'LOW', dpr: 1, renderDistance: 4, maxDistance: 5, lodChunks: 3, meshMargin: 0.15, dressedAvatars: HORROR_SEATS, plantDistance: 24, grass: false, flowers3d: false, avatarDistance: 16, regionRebuilds: 1 },
+  MEDIUM: { name: 'MEDIUM', dpr: 1.5, renderDistance: 6, maxDistance: 8, lodChunks: 4, meshMargin: 0.5, dressedAvatars: HORROR_SEATS, plantDistance: 40, grass: false, flowers3d: true, avatarDistance: 28, regionRebuilds: 3 },
+  HIGH: { name: 'HIGH', dpr: 2, renderDistance: 8, maxDistance: 8, lodChunks: 6, meshMargin: 0.5, dressedAvatars: HORROR_SEATS, plantDistance: 64, grass: true, flowers3d: true, avatarDistance: 40, regionRebuilds: 8 }
 }
 
 /** what the graphics chip is like, from its name (a short-lived WebGL context; 'unknown' if hidden) */
