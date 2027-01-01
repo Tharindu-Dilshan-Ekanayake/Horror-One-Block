@@ -17,7 +17,7 @@ import Control from '../control'
 import Joystick, { touchActions } from './joystick'
 import SignEditor from './sign'
 import ChatBox from './chat'
-import { fitLayout, fitLayoutNow, setGuiScale } from './layout'
+import { fitLayout, fitLayoutNow, setGuiScale, setReserved } from './layout'
 import OptionsScreen from './options'
 import { actionsOfEvent, keyName, keybinds } from '../keybinds'
 import { DIST_KEY, options, type ChangeSource, type OptionKey, type Options } from './options/store'
@@ -172,7 +172,19 @@ export default class UI {
       if (open !== this.invScreenOpen) this.screenToast(open)
     }
     const invWatch = new MutationObserver(invOpen)
-    this.watchScreen = el => invWatch.observe(el, { attributes: true, attributeFilter: ['class'] })
+    this.watchScreen = el => {
+      invWatch.observe(el, { attributes: true, attributeFilter: ['class'] })
+      // (chests, furnaces, traders, machines, the backpack: the same close button as the bag's)
+      if (el.querySelector('.inv-x')) return
+      const x = document.createElement('button')
+      x.type = 'button'
+      x.className = 'inv-x'
+      x.title = 'Close (Esc)'
+      x.setAttribute('aria-label', 'Close')
+      x.textContent = '\u2715'
+      x.addEventListener('click', () => this.closeScreens())
+      el.append(x)
+    }
     document.querySelectorAll<HTMLElement>('.inv-screen').forEach(this.watchScreen)
     world.onCartOpen = size => {
       if (!this.playing || this.anyScreenOpen()) return
@@ -204,6 +216,9 @@ export default class UI {
     })
     // the HUD fits every screen; touch controls size to it
     fitLayout()
+    // where Boxity's toolbar and chat lie: the game's own buttons keep clear (ui/layout.ts)
+    boxity.onAreas.on(setReserved)
+    setReserved(boxity.areas)
     // multiplayer: the player's own changes go to the server (saved with their progress)
     let syncTimer: ReturnType<typeof setTimeout> | null = null
     this.waypoints.onChange(byPlayer => {
@@ -264,7 +279,14 @@ export default class UI {
     setTimeout(() => {
       if (!openedForRoom()) return HORROR ? this.showTitle() : this.playPublic()
       const linked = linkedRoom()
-      void this.enter(() => this.joinWorld(linked ?? {}))
+      const wanted = new URLSearchParams(location.search).get('roomId')
+      if (!HORROR || linked || !wanted) return void this.enter(() => this.joinWorld(linked ?? {}))
+      // (Boxity's Invite from the lobby: into that lobby; from a world: into the world)
+      void network.isLobby(wanted).then(async lobby => {
+        if (!lobby) return this.enter(() => this.joinWorld({}))
+        void this.loadLobby().then(l => (l.wanted = wanted)).catch(() => undefined)
+        this.showTitle()
+      })
     }, 0)
 
     // the connection dropped: the player goes on on their island as it is here while the room is joined again (the
@@ -1685,7 +1707,9 @@ export default class UI {
             boxity.screen('panel')
             if (!isMobile) this.control.control.unlock()
           },
-          closed: () => this.backToGame()
+          closed: () => this.backToGame(),
+          calm: () => this.playing && !this.menuOpen && !this.anyScreenOpen() && !!this.horror?.calm(),
+          touch: () => isMobile
         })),
       e => {
         this.videosCode = null

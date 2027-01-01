@@ -375,6 +375,8 @@ export default class Lobby {
 
   /** today's gun waits */
   private badge = el('em', 'lb-badge', '!')
+  /** the lobby a friend's invite named: joined first */
+  wanted = ''
   /** FREE ITEMS: only where there are videos */
   private videoBtn: HTMLElement | null = null
 
@@ -530,6 +532,7 @@ export default class Lobby {
     this.retry = this.follow = null
     const room = this.room
     this.room = null
+    if (room) boxity.updateRoom('')
     if (room && !keep) void room.leave()
     this.shops.close(false)
     this.props?.dispose()
@@ -578,8 +581,12 @@ export default class Lobby {
     if (this.room || !this.isOpen) return
     const run = this.run
     try {
-      const room = await this.on.network.joinRoom('lobby', { nights: wallet.best })
+      const wanted = this.wanted
+      this.wanted = ''
+      const room = await this.on.network.joinRoom('lobby', { nights: wallet.best }, wanted)
       if (run !== this.run) return void room.leave()
+      // (Boxity's Invite, chat and friends' Join are for this lobby now)
+      boxity.updateRoom(room.roomId)
       this.tries = 0
       this.last.x = NaN
       // (a panel opened alone may ask for more players now)
@@ -596,6 +603,7 @@ export default class Lobby {
       room.onLeave(code => {
         if (this.room !== room) return
         this.room = null
+        boxity.updateRoom('')
         this.asleep = code === 4310
         this.on.network.remotePlayers.clear()
         if (!this.asleep) this.later()

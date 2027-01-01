@@ -94,7 +94,7 @@ export type WorldTarget = { worldId?: string; create?: boolean; publicName?: str
 
 const LAST_WORLD_KEY = 'mc-last-world'
 /** a room in the matchmaker's directory */
-type DirectoryRoom = { id?: string; roomId?: string; joinUrl?: string; metadata?: { worldId?: string } }
+type DirectoryRoom = { id?: string; roomId?: string; name?: string; joinUrl?: string; metadata?: { worldId?: string } }
 /** the directory's answer is waited for this long (ms) */
 const DIRECTORY_MS = 4000
 /** a world open on another pod and not in the directory (joinOnItsPod): retries after these delays, then WorldBusyError */
@@ -546,12 +546,29 @@ export default class Network {
     }
   }
 
-  /** a room that is no world (the lobby's), beside the one played in: any with a free place */
-  joinRoom = async (name: string, more: object): Promise<Room> => {
+  /** is this room (Boxity's Invite: ?roomId=) a lobby, not a world? */
+  async isLobby(roomId: string) {
+    await boxity.ready
+    try {
+      if (HOSTING_ID) return (await this.directory()).find(r => r.id === roomId || r.roomId === roomId)?.name === 'lobby'
+      return !(await roomWay(roomId).catch(() => null))
+    } catch {
+      return false
+    }
+  }
+  /** a room that is no world (the lobby's), beside the one played in: any with a free place (id: that one first) */
+  joinRoom = async (name: string, more: object, id = ''): Promise<Room> => {
     await boxity.ready
     const sdk = boxity.sdk
     const url = HOSTING_ID && sdk ? (await sdk.net.resolveEndpoint(HOSTING_ID)).endpoint : localServerUrl()
     const who = { token: boxity.getToken() ?? undefined, guestName: boxity.getGuest()?.username || boxity.guestName(), equipped: boxity.getEquipped(), proportions: boxity.getProportions() }
+    if (id)
+      try {
+        const at = HOSTING_ID ? (await this.directory()).find(r => r.id === id || r.roomId === id)?.joinUrl : url
+        if (at) return await new (await colyseusClient())(at).joinById(id, { ...who, ...more })
+      } catch (e) {
+        console.warn('[lobby] that one is full or gone', e)
+      }
     return new (await colyseusClient())(url).joinOrCreate(name, { ...who, ...more })
   }
 

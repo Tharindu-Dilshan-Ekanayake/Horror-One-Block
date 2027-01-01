@@ -441,8 +441,12 @@ body {
 .inv-btn { min-width: 64px; height: 30px; padding: 0 10px; font: inherit; font-size: 0.9rem; color: #2c2c2c; background: #a8a8a8; border: 2px solid; border-color: #fff #555 #555 #fff; cursor: pointer; }
 .inv-btn:hover { background: #d0d0d0; }
 /* the bag's close button for a mouse (touch has its own in the screen's corner: #tc-inv) */
-.inv-x { position: absolute; top: 8px; right: 10px; width: 32px; height: 32px; padding: 0; font: inherit; font-size: 1.05rem; line-height: 1; color: #fff; background: #c0392b; border: 2px solid; border-color: #f0958a #6d1a12 #6d1a12 #f0958a; cursor: pointer; }
+.inv-x { position: absolute; top: 8px; right: 10px; width: calc(36px / var(--fit, 1)); height: calc(36px / var(--fit, 1)); padding: 0; font: inherit; font-size: calc(1.05rem / var(--fit, 1)); line-height: 1; color: #fff; background: #c0392b; border: 2px solid; border-color: #f0958a #6d1a12 #6d1a12 #f0958a; cursor: pointer; }
 .inv-x:hover { background: #df4a3a; }
+/* (a chest, furnace, trader...: its first line leaves room for it) */
+.container-screen .inv-x { top: 10px; right: 14px; }
+body:not(.mobile) .container-screen > .inv-title:first-child { padding-right: calc(8px + 36px / var(--fit, 1)); min-height: 34px; }
+body.portrait:not(.mobile) .container-screen > .inv-title:first-child { min-height: 56px; }
 body.mobile .inv-x { display: none; }
 body.mobile .inv-btn { min-width: 84px; height: 50px; font-size: 1.1rem; }
 body.mobile.portrait .inv-btn { min-width: 110px; height: 72px; font-size: 1.3rem; }
@@ -2089,10 +2093,11 @@ body.oneblock:has(> .fps:not(.hidden)) .effects-list { top: calc(100px + var(--s
    phone's top buttons: that whole top right group (buttons, toasts) sits 46 px lower */
 body.mobile.portrait .tc-top { top: calc(56px + var(--safe-t)); }
 
-body.mobile.portrait .toast { top: max(28%, calc(206px + var(--safe-t, 0px) + 46px * var(--tc, 1))); }
+body.mobile.portrait .toast { top: max(28%, calc(252px + var(--safe-t, 0px) + 46px * var(--tc, 1))); }
+body.portrait #touch-ui.inv-open > .tc-top { top: calc(var(--ui-b, 48px) + 8px + var(--safe-t, 0px)); }
 
 /* ---- the pixel islands: the game's one mode ---- */
-/* the bar at the top middle in play (ui/isleBar): My Island / Event Island, and Invite in a private room.
+/* the bar at the top middle in play (ui/isleBar): My Island / Event Island.
    Nothing of the game's at the top left (the user, 2026-12-16: Boxity's own menu is there); clear of the
    touch buttons (top right; below the bar on a phone held upright) */
 .ground-bar {
@@ -2219,7 +2224,7 @@ body.mobile .ground-btn { font-size: 0.8rem; padding: 4px 8px 3px; }
   background: rgba(0, 0, 0, 0.38);
   border-radius: 3px;
 }
-/* a phone held upright: four buttons side by side fit 360 px (Invite: its picture only) */
+/* a phone held upright: four buttons side by side fit 360 px */
 body.mobile.portrait .ground-bar { gap: 6px; }
 body.mobile.portrait .ground-btn { white-space: nowrap; }
 .visit-rank { flex: 0 0 18px; text-align: center; color: #9a9a9a; }
@@ -2229,7 +2234,7 @@ body.mobile.portrait .ground-btn { white-space: nowrap; }
 .visit-list { max-height: min(56vh, 380px); }
 body.mobile .friends-box .button.visit-go { min-width: 76px; min-height: 44px; }
 
-/* playing with friends (ui/friends): the Invite panel, in the busy panel's box */
+/* playing with friends (ui/friends): the panel, in the busy panel's box */
 .friends-box { display: flex; flex-direction: column; gap: 10px; }
 .friends-box .busy-title { margin-bottom: 0; }
 .friends-box .button { width: 100%; margin: 0; box-sizing: border-box; }
@@ -2250,5 +2255,5 @@ body.mobile .friends-box .button.visit-go { min-width: 76px; min-height: 44px; }
 .friend-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .friend-status { font-size: 0.75rem; color: #9a9a9a; }
 .friend-status::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: #777; vertical-align: 1px; }
-.friends-box .button.friend-invite { width: auto; flex: 0 0 auto; padding: 4px 14px; font-size: 0.95rem; }
-.friends-box .button.friend-invite:disabled { filter: saturate(0.4) brightness(0.8); cursor: default; }
+.friends-box .button.friend-go { width: auto; flex: 0 0 auto; padding: 4px 14px; font-size: 0.95rem; }
+.friends-box .button.friend-go:disabled { filter: saturate(0.4) brightness(0.8); cursor: default; }

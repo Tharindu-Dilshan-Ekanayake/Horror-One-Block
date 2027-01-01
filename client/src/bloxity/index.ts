@@ -202,6 +202,9 @@ class Boxity {
   readonly onAdBreak = new Emitter<boolean>()
   readonly onRespawn = new Emitter<void>()
   readonly onPointerLock = new Emitter<boolean>()
+  /** the parts of the page Boxity draws over (its toolbar, its chat) */
+  readonly onAreas = new Emitter<LegionArea[]>()
+  areas: LegionArea[] = []
   readonly onEmote = new Emitter<string>()
   readonly onChat = new Emitter<LegionChatMessage>()
   readonly onAvatar = new Emitter<LegionEquipped>()
@@ -307,6 +310,16 @@ class Boxity {
         else if (event === 'play_emote' && typeof data === 'string') this.onEmote.emit(data)
       })
     )
+
+    try {
+      const off = sdk.ui?.onReservedAreasChange(areas => {
+        this.areas = areas
+        this.onAreas.emit(areas)
+      })
+      if (off) this.unsubs.push(off)
+    } catch {
+      /* an older SDK */
+    }
 
     // chat (Boxity draws the chat box; we only draw bubbles)
     this.unsubs.push(sdk.chat.onMessage(m => this.onChat.emit(m)))
@@ -450,6 +463,15 @@ class Boxity {
     if (!v || !this.adsAvailable()) return 0
     const c = (await v.getConfig().catch(() => null))?.revive
     return c?.enabled === false ? 0 : (c?.perRun ?? 1)
+  }
+  /** may the small card with a free item come up now? Boxity decides how often. 0: no, else for how many seconds */
+  async offerTurn() {
+    const v = this.sdk?.videoRewards
+    if (!v?.takePopupTurn || !this.adsAvailable() || !(await v.takePopupTurn().catch(() => false))) return 0
+    return (await v.getConfig().catch(() => null))?.popup?.showSec ?? 10
+  }
+  offerClosed() {
+    this.sdk?.videoRewards?.popupDismissed?.()
   }
   async watchRevive(): Promise<LegionVideo> {
     const v = this.sdk?.videoRewards

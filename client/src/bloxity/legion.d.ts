@@ -92,6 +92,13 @@ declare global {
     hide(): void
   }
 
+  interface LegionArea {
+    id: string
+    left: number
+    top: number
+    width: number
+    height: number
+  }
   interface LegionVideo {
     status: string
     reason?: string
@@ -220,10 +227,14 @@ declare global {
     }
 
     /** (an older SDK has none) */
+    ui?: { onReservedAreasChange(cb: (areas: LegionArea[]) => void): () => void }
+
     videoRewards?: {
-      getConfig(): Promise<{ revive?: { enabled?: boolean; perRun?: number } } | null>
+      getConfig(): Promise<{ revive?: { enabled?: boolean; perRun?: number }; popup?: { showSec?: number } } | null>
       watchItem(id: string): Promise<LegionVideo>
       watchRevive(): Promise<LegionVideo>
+      takePopupTurn?(): Promise<boolean>
+      popupDismissed?(): void
     }
 
     deathScreen: {
