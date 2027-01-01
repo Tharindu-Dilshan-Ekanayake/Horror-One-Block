@@ -91,7 +91,7 @@ try {
   // no 3D graphics (WebGL blocked or switched off, or a very old device): the boot screen says so and
   // what to try, instead of a blank page (the platform is told the loading is over)
   bootFail('webgl')
-  boxity.loadingEnd()
+  boxity.loadingEnd(true)
   throw e
 }
 const camera = core.camera

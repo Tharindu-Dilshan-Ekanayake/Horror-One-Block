@@ -33,6 +33,9 @@ export const ADS_ENABLED = false
  */
 export const HOSTING_ID = import.meta.env.DEV ? '' : 'horror-one-block'
 /** where a guest's made-up name is kept (this device) */
+/** the longest Boxity's loading screen waits for the first room (a server that is slow to wake) */
+const HOLD_MS = 8000
+
 const GUEST_NAME_KEY = 'minebuild.guestName'
 /** this browser's guest secrets (a guest's multiplayer progress): one for each tab open at once */
 const GUEST_KEYS = 'minebuild.guestKeys'
@@ -221,6 +224,9 @@ class Boxity {
   readonly ready = new Promise<void>(resolve => (this.settle = resolve))
   /** what the game told the platform before the SDK came (a late SDK is told it then) */
   private loaded = false
+  /** the first room: joined, or could not be. The loading screen is kept up till then (holdLoading: its time limit) */
+  private roomTried = false
+  private holdLoading = 0
   private inGameplay = false
   private room = ''
 
@@ -347,9 +353,10 @@ class Boxity {
 
     // came after the page was built: what the platform missed meanwhile
     try {
-      if (this.loaded) sdk.game.loadingEnd()
       if (this.room) sdk.game.updateRoom(this.room)
-      if (this.inGameplay) sdk.game.gameplayStart()
+      if (this.loaded) sdk.game.loadingEnd()
+      else if (this.holdLoading) sdk.game.loadingStep('Finding a server')
+      if (this.inGameplay && this.loaded) sdk.game.gameplayStart()
     } catch (e) {
       console.warn('[bloxity] late catch-up failed', e)
     }
@@ -459,23 +466,30 @@ class Boxity {
 
   /** how many times a player may come back for a video before they respawn (Boxity's admins say; 0: off) */
   async revives() {
-    const v = this.sdk?.videoRewards
-    if (!v || !this.adsAvailable()) return 0
-    const c = (await v.getConfig().catch(() => null))?.revive
+    const sdk = this.sdk
+    if (!sdk?.videoRewards || !this.adsAvailable()) return 0
+    const c = (await sdk.videoRewards.getConfig().catch(() => null))?.revive
     return c?.enabled === false ? 0 : (c?.perRun ?? 1)
   }
   /** may the small card with a free item come up now? Boxity decides how often. 0: no, else for how many seconds */
   async offerTurn() {
-    const v = this.sdk?.videoRewards
-    if (!v?.takePopupTurn || !this.adsAvailable() || !(await v.takePopupTurn().catch(() => false))) return 0
-    return (await v.getConfig().catch(() => null))?.popup?.showSec ?? 10
+    const sdk = this.sdk
+    if (!sdk?.videoRewards || !this.adsAvailable()) return 0
+    try {
+      if (!(await sdk.videoRewards.takePopupTurn())) return 0
+      return (await sdk.videoRewards.getConfig())?.popup?.showSec ?? 10
+    } catch {
+      return 0 // (an older SDK has no popup)
+    }
   }
   offerClosed() {
     this.sdk?.videoRewards?.popupDismissed?.()
   }
+  /** the video to come back where they fell: 'completed' only counts */
   async watchRevive(): Promise<LegionVideo> {
-    const v = this.sdk?.videoRewards
-    return v && this.adsAvailable() ? v.watchRevive() : { status: 'disabled' }
+    const sdk = this.sdk
+    if (!sdk?.videoRewards || !this.adsAvailable()) return { status: 'disabled' }
+    return sdk.videoRewards.watchRevive()
   }
 
   /** Boxity's own menu over the game (its toolbar's): false outside Boxity. It gives the mouse back when it closes */
@@ -519,13 +533,33 @@ class Boxity {
   loadingStep(text: string) {
     this.sdk?.game.loadingStep(text)
   }
-  loadingEnd() {
+  /**
+   * The game is drawn: Boxity's loading screen goes once the first room is joined (its Invite, chat and friends'
+   * Join work from the first moment), or could not be (the game goes on alone), and after HOLD_MS at most.
+   * now: there is nothing to wait for (no 3D graphics)
+   */
+  loadingEnd(now = false) {
+    if (this.loaded) return
+    if (now || this.roomTried) return this.endLoading()
+    if (this.holdLoading) return
+    this.sdk?.game.loadingStep('Finding a server')
+    this.holdLoading = window.setTimeout(() => this.endLoading(), HOLD_MS)
+  }
+  private endLoading() {
+    clearTimeout(this.holdLoading)
     this.loaded = true
     this.sdk?.game.loadingEnd()
+    if (this.inGameplay) this.sdk?.game.gameplayStart()
+  }
+  /** the first join has come to something, a room or none */
+  roomSettled() {
+    this.roomTried = true
+    if (this.holdLoading && !this.loaded) this.endLoading()
   }
   gameplayStart() {
     this.inGameplay = true
-    this.sdk?.game.gameplayStart()
+    // (not before the loading is over: its end says so then)
+    if (this.loaded) this.sdk?.game.gameplayStart()
   }
   gameplayEnd() {
     this.inGameplay = false
@@ -534,6 +568,7 @@ class Boxity {
   updateRoom(roomId: string) {
     this.room = roomId
     this.sdk?.game.updateRoom(roomId)
+    if (roomId) this.roomSettled()
   }
   playerJoined(username: string) {
     if (username) this.sdk?.game.playerJoined(username)

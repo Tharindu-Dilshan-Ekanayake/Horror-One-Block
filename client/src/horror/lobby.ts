@@ -611,6 +611,8 @@ export default class Lobby {
       room.onError(() => {})
     } catch (e) {
       if (run !== this.run) return
+      // (a lobby of one: Boxity's loading screen need not stay up for it)
+      boxity.roomSettled()
       if (!this.tries) console.warn('[lobby] no server: a lobby of one', e)
       this.later()
     }

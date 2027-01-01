@@ -233,7 +233,7 @@ declare global {
       getConfig(): Promise<{ revive?: { enabled?: boolean; perRun?: number }; popup?: { showSec?: number } } | null>
       watchItem(id: string): Promise<LegionVideo>
       watchRevive(): Promise<LegionVideo>
-      takePopupTurn?(): Promise<boolean>
+      takePopupTurn(): Promise<boolean>
       popupDismissed?(): void
     }
 
