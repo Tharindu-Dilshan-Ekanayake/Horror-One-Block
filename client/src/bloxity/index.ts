@@ -34,7 +34,9 @@ export const ADS_ENABLED = false
 export const HOSTING_ID = import.meta.env.DEV ? '' : 'horror-one-block'
 /** where a guest's made-up name is kept (this device) */
 /** the longest Boxity's loading screen waits for the first room (a server that is slow to wake) */
-const HOLD_MS = 8000
+const HOLD_MS = 15_000
+/** more tries at the first room before the game goes on alone, the loading screen up over them */
+const JOIN_RETRIES = 2
 
 const GUEST_NAME_KEY = 'minebuild.guestName'
 /** this browser's guest secrets (a guest's multiplayer progress): one for each tab open at once */
@@ -550,6 +552,19 @@ class Boxity {
     this.loaded = true
     this.sdk?.game.loadingEnd()
     if (this.inGameplay) this.sdk?.game.gameplayStart()
+  }
+  /**
+   * A join failed (before: how many did already). true: try again soon, the loading screen stays up over it (a
+   * server just woken answers then). false: the loading is over, or it was the last try and the game goes on alone
+   */
+  retryJoin(before: number) {
+    if (this.loaded) return false
+    if (before >= JOIN_RETRIES) {
+      this.roomSettled()
+      return false
+    }
+    this.sdk?.game.loadingStep('Finding a server')
+    return true
   }
   /** the first join has come to something, a room or none */
   roomSettled() {

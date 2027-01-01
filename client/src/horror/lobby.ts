@@ -346,6 +346,8 @@ export default class Lobby {
   /** counts openings: what an older one asked for is let go */
   private run = 0
   private tries = 0
+  /** quick tries made while Boxity's loading screen was up */
+  private early = 0
   private retry: ReturnType<typeof setTimeout> | null = null
   /** put out for standing still too long: back in at the next step */
   private asleep = false
@@ -457,6 +459,7 @@ export default class Lobby {
     this.going = false
     this.run++
     this.tries = 0
+    this.early = 0
     this.asleep = false
     this.at = ''
     this.byHand = false
@@ -581,10 +584,9 @@ export default class Lobby {
     if (this.room || !this.isOpen) return
     const run = this.run
     try {
-      const wanted = this.wanted
-      this.wanted = ''
-      const room = await this.on.network.joinRoom('lobby', { nights: wallet.best }, wanted)
+      const room = await this.on.network.joinRoom('lobby', { nights: wallet.best }, this.wanted)
       if (run !== this.run) return void room.leave()
+      this.wanted = ''
       // (Boxity's Invite, chat and friends' Join are for this lobby now)
       boxity.updateRoom(room.roomId)
       this.tries = 0
@@ -611,10 +613,9 @@ export default class Lobby {
       room.onError(() => {})
     } catch (e) {
       if (run !== this.run) return
-      // (a lobby of one: Boxity's loading screen need not stay up for it)
-      boxity.roomSettled()
       if (!this.tries) console.warn('[lobby] no server: a lobby of one', e)
-      this.later()
+      if (boxity.retryJoin(this.early++)) this.retry = setTimeout(() => void this.connect(), 1500)
+      else this.later()
     }
   }
   private later() {
