@@ -8,6 +8,7 @@
  *
  *   POST /api/videos         { guestKey? }                   -> { items, seen, owed }
  *   POST /api/videos/watched { guestKey?, id, rewardToken }  -> { items, seen, owed, won }
+ *   POST /api/videos/revive  { guestKey?, rewardToken }      -> { ok }: the player may come back where they fell
  *   POST /api/videos/take    { guestKey? }                   -> { owed }: single player puts them in its own bag
  *
  * An earned item is owed until it is in a bag: in a room the room hands it out (WorldRoom video_take).
@@ -42,8 +43,8 @@ export const offersOf = (body: unknown): VideoOffer[] | null => {
   return out
 }
 
-/** did this video count, for this item and this player? (accountId null: a guest, whose id Boxity does not know) */
-export const verifyVideo = async (rewardToken: unknown, id: string, accountId: string | null): Promise<boolean> => {
+/** did this video count, for this placement (item-<id> or revive) and this player? (accountId null: a guest, whose id Boxity does not know) */
+export const verifyVideo = async (rewardToken: unknown, placement: string, accountId: string | null): Promise<boolean> => {
   if (typeof rewardToken !== 'string' || !rewardToken || rewardToken.length > 2048) return false
   try {
     const res = await fetch(`${BLOXITY_API_URL}/v1/ads/reward/verify`, {
@@ -53,7 +54,7 @@ export const verifyVideo = async (rewardToken: unknown, id: string, accountId: s
       signal: AbortSignal.timeout(TIMEOUT_MS)
     })
     const a = (await res.json()) as { valid?: boolean; userId?: string | null; placement?: string | null }
-    return a.valid === true && a.placement === `item-${id}` && (!accountId || a.userId === accountId)
+    return a.valid === true && a.placement === placement && (!accountId || a.userId === accountId)
   } catch (e) {
     console.warn('[videos] check failed:', (e as Error).message)
     return false
@@ -118,6 +119,22 @@ type Counted = { key: string; id: string; at: number; add: ReturnType<Store['vid
 const counted = new Map<string, Counted>()
 const COUNTED_MS = 10 * 60_000
 
+setInterval(() => {
+  const now = Date.now()
+  for (const [t, c] of counted) {
+    if (now - c.at < COUNTED_MS) break
+    counted.delete(t)
+  }
+}, 60_000).unref()
+
+const revived = createEndpoint('/api/videos/revive', { method: 'POST' }, guarded(async w => {
+  const token = String(w.body.rewardToken)
+  const c = counted.get(token)
+  if (c ? c.key !== w.key || c.id !== 'revive' : !(await verifyVideo(w.body.rewardToken, 'revive', w.accountId))) return json(403, { error: 'this video did not count' })
+  if (!c) counted.set(token, { key: w.key, id: 'revive', at: Date.now(), add: null })
+  return json(200, { ok: true })
+}))
+
 const watched = createEndpoint('/api/videos/watched', { method: 'POST' }, guarded(async w => {
   const id = typeof w.body.id === 'string' ? w.body.id : ''
   const offer = offers.find(o => o.id === id)
@@ -125,14 +142,10 @@ const watched = createEndpoint('/api/videos/watched', { method: 'POST' }, guarde
   // (the store is asked first: a token counts once, so it is not used up for nothing)
   const store = await getStore()
   const now = Date.now()
-  for (const [t, c] of counted) {
-    if (now - c.at < COUNTED_MS) break
-    counted.delete(t)
-  }
   const token = String(w.body.rewardToken)
   let c = counted.get(token)
   if (!c) {
-    if (!(await verifyVideo(w.body.rewardToken, id, w.accountId))) return json(403, { error: 'this video did not count' })
+    if (!(await verifyVideo(w.body.rewardToken, `item-${id}`, w.accountId))) return json(403, { error: 'this video did not count' })
     c = { key: w.key, id, at: now, add: null }
     counted.set(token, c)
   } else if (c.key !== w.key || c.id !== id) return json(403, { error: 'this video did not count' })
@@ -146,7 +159,7 @@ const watched = createEndpoint('/api/videos/watched', { method: 'POST' }, guarde
 
 const take = createEndpoint('/api/videos/take', { method: 'POST' }, guarded(async w => json(200, { owed: await (await getStore()).videoTake(w.key) })))
 
-export const videoEndpoints = { videoState: state, videoWatched: watched, videoTake: take }
+export const videoEndpoints = { videoState: state, videoWatched: watched, videoRevived: revived, videoTake: take }
 
 /** declares the items to Boxity and follows its settings (only where Boxity hosts the game) */
 export const startVideoRewards = () => {
@@ -160,7 +173,7 @@ export const startVideoRewards = () => {
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({
           gameSlug: BLOXITY_GAME_SLUG,
-          revive: false,
+          revive: true,
           items: VIDEO_ITEMS.map(v => ({ id: v.id, name: v.name, description: v.description, videos: v.videos, kind: 'repeatable', best: !!v.best }))
         }),
         signal: AbortSignal.timeout(TIMEOUT_MS)

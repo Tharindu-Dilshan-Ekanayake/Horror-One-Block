@@ -197,6 +197,8 @@ const asPlayer = async () => ({ guestKey: await boxity.guestKey() })
 export const videoState = async () => call<VideoState>('/api/videos', { auth: 'optional', body: await asPlayer() })
 /** a video was watched to its end: its token counts once */
 export const videoWatched = async (id: string, rewardToken: string) => call<VideoState & { won: boolean }>('/api/videos/watched', { auth: 'optional', body: { ...(await asPlayer()), id, rewardToken } })
+/** a revive's video: may the player come back where they fell? */
+export const videoRevive = async (rewardToken: string) => call<{ ok: boolean }>('/api/videos/revive', { auth: 'optional', body: { ...(await asPlayer()), rewardToken } })
 /** what is waiting, marked handed out now (single player puts it in its own bag) */
 export const videoTake = async () => call<{ owed: Record<string, number> }>('/api/videos/take', { auth: 'optional', body: await asPlayer() })
 

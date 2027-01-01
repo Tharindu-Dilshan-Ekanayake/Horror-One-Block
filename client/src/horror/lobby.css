@@ -32,10 +32,16 @@ body.mobile .lb-side img { width: 28px; height: 28px; }
 body.mobile .lb-purse { bottom: auto; top: calc(66px + var(--safe-t)); font-size: 1.4rem; }
 body.mobile .lb-tip { bottom: auto; top: calc(70px + var(--safe-t)); font-size: 1.1rem; }
 body.mobile .lb-hud .lb-menu { top: calc(60px + var(--safe-t)); }
-body.mobile.portrait .lb-tip { left: auto; right: calc(12px + var(--safe-r)); top: calc(112px + var(--safe-t)); transform: none; }
-@media (max-height: 800px) {
+/* upright (a phone, or Boxity's phone view with a mouse): small, and under Boxity's bar at the top */
+body.portrait .lb-side { top: calc(112px + var(--safe-t)); transform: none; gap: 4px; }
+body.portrait .lb-side .hz-btn { width: 52px; height: 46px; font-size: 0.6rem; padding: 1px; gap: 1px; }
+body.portrait .lb-side img { width: 24px; height: 24px; }
+body.portrait .lb-purse { bottom: auto; top: calc(66px + var(--safe-t)); font-size: 1.4rem; }
+body.portrait .lb-hud .lb-menu { top: calc(60px + var(--safe-t)); min-height: 44px; padding: 4px 12px; font-size: 0.85rem; }
+body.portrait .lb-tip { left: auto; right: calc(12px + var(--safe-r)); bottom: auto; top: calc(112px + var(--safe-t)); transform: none; font-size: 1.05rem; }
+@media (max-height: 740px) {
   /* (a short phone: two columns, clear of the stick) */
-  body.mobile.portrait .lb-side { flex-flow: row wrap; width: 126px; }
+  body.portrait .lb-side { flex-flow: row wrap; width: 110px; }
 }
 body.mobile:not(.portrait) .lb-side { flex-flow: row wrap; max-width: calc(100% - 130px); top: calc(58px + var(--safe-t)); }
 body.mobile:not(.portrait) .lb-purse { top: calc(14px + var(--safe-t)); left: calc(110px + var(--safe-l)); }

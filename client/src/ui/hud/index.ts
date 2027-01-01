@@ -114,9 +114,11 @@ export default class Hud {
     this.death.innerHTML = `
       <h2>You died!</h2>
       <p class="kept">You keep everything you carry</p>
+      <button id="revive" class="button hidden"></button>
       <button id="respawn" class="button" disabled>Respawn</button>`
     document.body.appendChild(this.death)
     this.respawnButton = this.death.querySelector('#respawn') as HTMLButtonElement
+    this.reviveButton = this.death.querySelector('#revive') as HTMLButtonElement
     this.respawnButton.addEventListener('click', () => this.tryRespawn())
 
     survival.onChange(this.render)
@@ -145,6 +147,8 @@ export default class Hud {
   flash = document.createElement('div')
   death = document.createElement('div')
   respawnButton: HTMLButtonElement
+  /** shown and worked by horror/videos.ts, only where Boxity has videos */
+  reviveButton: HTMLButtonElement
   onRespawn: (() => void) | null = null
   private deathHandle: ReturnType<LegionSDK['deathScreen']['show']> | null = null
   private unsubCountdown: (() => void) | null = null
@@ -261,7 +265,8 @@ export default class Hud {
    * button waits for its countdown; outside Boxity the countdown is 0.
    */
   showDeath() {
-    this.death.classList.remove('hidden')
+    this.death.classList.remove('hidden', 'away')
+    this.reviveButton.classList.add('hidden')
     this.respawnButton.disabled = true
     this.respawnButton.textContent = 'Respawn'
     this.unsubCountdown?.()

@@ -533,6 +533,8 @@ class SoloWorld {
           const at = this.home()
           s.playerSpawned(SOLO_ID, at.x, at.z)
           if (this.bed) s.playerSpawned(SOLO_ID, this.bed.x + 0.5, this.bed.z + 0.5)
+          // (revived where they fell)
+          if (typeof m.x === 'number' && typeof m.z === 'number') s.playerSpawned(SOLO_ID, m.x, m.z)
         }
         p.dead = this.horror && dead
         return this.ack(m.seq)

@@ -335,9 +335,9 @@ export default class GameWorld {
   trade(mobId: number, index: number) {
     if (this.online) this.predict(() => {}, seq => this.network.sendTrade(seq, mobId, index))
   }
-  /** the player died (what they carried falls), or is back */
-  died(dead: boolean) {
-    if (this.online) this.predict(() => {}, seq => this.network.sendDead(seq, dead))
+  /** the player died (what they carried falls), or is back (at: a revive, where they fell) */
+  died(dead: boolean, at?: { x: number; z: number }) {
+    if (this.online) this.predict(() => {}, seq => this.network.sendDead(seq, dead, at))
   }
 
   /** the monster that holds the player ('' : none) */

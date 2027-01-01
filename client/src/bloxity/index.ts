@@ -444,6 +444,18 @@ class Boxity {
     return sdk.videoRewards ? sdk.videoRewards.watchItem(id) : sdk.ads.showRewarded(`item-${id}`)
   }
 
+  /** how many times a player may come back for a video before they respawn (Boxity's admins say; 0: off) */
+  async revives() {
+    const v = this.sdk?.videoRewards
+    if (!v || !this.adsAvailable()) return 0
+    const c = (await v.getConfig().catch(() => null))?.revive
+    return c?.enabled === false ? 0 : (c?.perRun ?? 1)
+  }
+  async watchRevive(): Promise<LegionVideo> {
+    const v = this.sdk?.videoRewards
+    return v && this.adsAvailable() ? v.watchRevive() : { status: 'disabled' }
+  }
+
   /** Boxity's own menu over the game (its toolbar's): false outside Boxity. It gives the mouse back when it closes */
   showMenu() {
     try {

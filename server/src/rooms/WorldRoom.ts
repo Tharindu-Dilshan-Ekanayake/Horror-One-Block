@@ -98,7 +98,8 @@ type RideMessage = { push?: unknown }
 type ShootMessage = { seq?: number; dx?: number; dy?: number; dz?: number; power?: number }
 type GuardMessage = { on?: boolean; ry?: number }
 type SeqMessage = { seq?: number }
-type DeadMessage = { seq?: number; dead?: boolean }
+/** x, z: back where they fell (a revive), else at their bed or spawn point */
+type DeadMessage = { seq?: number; dead?: boolean; x?: unknown; z?: unknown }
 type InvMessage = { seq?: number; op?: InvOp }
 type FurnaceMessage = { seq?: number; rid?: number; key?: string; op?: string; slot?: string; invIndex?: number }
 type StatsMessage = { health?: number; hunger?: number; saturation?: number }
@@ -213,6 +214,8 @@ const SPAWN_TRIES = 60
 const MAP_PLAYERS_EVERY = 2
 /** after a (re)spawn other players cannot hurt you for this long (ms) */
 const SPAWN_GUARD_MS = 4000
+/** a revive clears the monsters round where the player fell: no further than this from there (blocks) */
+const REVIVE_NEAR = 32
 /** a death this soon after another player's blow names them (ms) */
 const KILL_CREDIT_MS = 10000
 
@@ -1217,6 +1220,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         const at = pd.spawn ?? this.spawn
         this.session.playerSpawned(client.sessionId, at.x, at.z)
         if (pd.bed) this.session.playerSpawned(client.sessionId, pd.bed.x + 0.5, pd.bed.z + 0.5)
+        if (isNum(msg.x) && isNum(msg.z) && Math.hypot(msg.x - p.x, msg.z - p.z) < REVIVE_NEAR) this.session.playerSpawned(client.sessionId, msg.x, msg.z)
       }
       p.dead = dead
       this.ack(client, pd, msg.seq)

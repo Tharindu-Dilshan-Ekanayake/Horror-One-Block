@@ -57,8 +57,8 @@ the design changes.
   (`/v1/ads/reward/verify`), counted and handed out by the game server
   ([videoRewards.ts](server/src/videoRewards.ts), the list in
   [sim/content/data/videos.ts](server/src/sim/content/data/videos.ts)); the panel is
-  [horror/videos.ts](client/src/horror/videos.ts). The buttons show only where Boxity has videos. No revive for a
-  video: coming back is free.
+  [horror/videos.ts](client/src/horror/videos.ts). The buttons show only where Boxity has videos. The death screen
+  has Revive too (a video: back where one fell); Respawn beside it is free and at once.
 
 ## Where things live
 
