@@ -139,7 +139,7 @@ export class VisitPanel {
           this.host.go(r)
         })
         btn.disabled = here
-        btn.classList.add('friend-invite', 'visit-go')
+        btn.classList.add('friend-go', 'visit-go')
         row.append(div(`visit-rank${i === 0 && sorted.length > 1 ? ' first' : ''}`, String(i + 1)), pic, who, btn)
         return row
       })

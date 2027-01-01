@@ -11,7 +11,9 @@ import { MOB_DEFS, MobType, type Mob, type MobTypeId, type SimPlayer } from '../
 import { GEN_VOID, generateChunk } from '../src/sim/worldgen.ts'
 import { GEN_LOBBY } from '../src/sim/gens.ts'
 import { LOBBY_FEET, LOBBY_SPAWN, LobbyPads, PADS, RANGE, RANGE_ROWS, STALLS, padAt, serviceAt } from '../src/sim/lobby.ts'
-import { oneBlockProblems, slotCell } from '../src/sim/oneblock.ts'
+import { ISLE_SLOTS, isIsleCell, oneBlockProblems, slotCell } from '../src/sim/oneblock.ts'
+import { HORROR_SEATS } from '../src/sim/plots.ts'
+import { LOBBY_SEATS, PARTY_MOST } from '../src/sim/lobby.ts'
 import { CHESTS, sideIsle, sideIsles, sideLootAt } from '../src/sim/sideisles.ts'
 import { FAST_DAY, FAST_NIGHT, moonOf } from '../src/sim/skyclock.ts'
 import { isWater } from '../src/sim/water.ts'
@@ -1033,9 +1035,17 @@ function clearOthers(g: Game, keep: Mob) {
   check('  after half a minute with whoever is there', gone.join() === 'b')
 }
 
-// ---- how long a tick takes on a full night (five players, the blood moon)
+// ---- a full world and a full lobby: sixteen, a block each
 {
-  const g = game(5)
+  const cells = Array.from({ length: ISLE_SLOTS }, (_, i) => slotCell(i))
+  check('a full room is sixteen', [ISLE_SLOTS, LOBBY_SEATS, PARTY_MOST].every(n => n === HORROR_SEATS) && HORROR_SEATS === 16)
+  check('a block each, all of them islands\' blocks', new Set(cells.map(String)).size === ISLE_SLOTS && cells.every(([x, y, z]) => isIsleCell(x, y, z)))
+  check('the first five where saved worlds have them', cells.slice(0, 5).map(c => `${c[0]},${c[2]}`).join(' ') === '0,0 5,0 -5,0 0,5 0,-5')
+}
+
+// ---- how long a tick takes on a full night (sixteen players, the blood moon)
+{
+  const g = game(HORROR_SEATS)
   floor(g, 12)
   dusk(g, 5)
   let total = 0

@@ -20,10 +20,15 @@ export type VideosHost = {
   give(owed: Record<string, number>): void
   opened(): void
   closed(): void
+  /** nothing to fear, nothing open: the small card with an item may come up */
+  calm(): boolean
+  touch(): boolean
 }
 
 /** a video watched is told to the server this often, if the internet drops meanwhile (ms) */
 const TELL_AGAIN = [0, 1500, 5000]
+/** Boxity is asked this often at most whether the card may come (it decides how often it does) */
+const OFFER_MS = 10_000
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 export default class Videos {
@@ -49,10 +54,12 @@ export default class Videos {
     this.root.addEventListener('click', e => e.target === this.root && this.close())
     document.addEventListener('keydown', e => e.key === 'Escape' && this.close())
     document.body.append(this.root)
+    setInterval(() => void this.offer(), OFFER_MS)
     // the player lands back in the game, not in this panel
     boxity.onAdBreak.on(active => {
       if (!active) return
       this.hide()
+      this.hideCard()
       if (this.reviving) this.deathScreen?.classList.add('away')
     })
   }
@@ -130,7 +137,65 @@ export default class Videos {
     step()
   }
 
-  private async watch(id: string) {
+  // ---- a small card at the side with one item, now and then
+  private card: HTMLElement | null = null
+  private cardKey: ((e: KeyboardEvent) => void) | null = null
+  private asking = false
+  private async offer() {
+    if (this.card || this.asking || this.isOpen || this.busy || this.until > performance.now() || !boxity.adsAvailable() || !this.on.calm()) return
+    this.asking = true
+    try {
+      const s = (this.state ??= await videoState())
+      // (one they have begun, the nearest to its end; else any)
+      const left = s.items.filter(o => VIDEO_BY_ID.has(o.id))
+      const begun = left.filter(o => s.seen[o.id]).sort((a, b) => s.seen[b.id] / b.videos - s.seen[a.id] / a.videos)[0]
+      const o = begun ?? left[Math.floor(Math.random() * left.length)]
+      const secs = o ? await boxity.offerTurn() : 0
+      if (!o || !secs || !this.on.calm()) return
+      this.showCard(o.id, `${Math.min(s.seen[o.id] ?? 0, o.videos - 1)}/${o.videos}`, secs)
+    } catch {
+      /* offline: another time */
+    } finally {
+      this.asking = false
+    }
+  }
+  private showCard(id: string, count: string, secs: number) {
+    const v = VIDEO_BY_ID.get(id)!
+    const card = el('div', 'vd-card')
+    const go = () => {
+      this.hideCard()
+      void this.watch(id, true)
+    }
+    const b = button('', 'vd-go', go)
+    const pic = el('img')
+    pic.alt = ''
+    pic.src = iconOf(v.icon)
+    const words = el('div')
+    words.append(el('b', '', `${v.name} FREE!`), el('small', '', `\u25b6 ${count}${this.on.touch() ? '' : '  press O'}`))
+    b.append(pic, words)
+    const x = button('\u2715', 'vd-off', () => {
+      this.hideCard()
+      boxity.offerClosed()
+    })
+    x.setAttribute('aria-label', 'Close')
+    card.append(b, x)
+    own(card)
+    document.body.append(card)
+    this.card = card
+    // (the mouse is the game's while playing)
+    this.cardKey = e => e.code === 'KeyO' && !e.repeat && !(e.target as HTMLElement | null)?.closest?.('input, textarea') && go()
+    document.addEventListener('keydown', this.cardKey)
+    setTimeout(() => this.card === card && this.hideCard(), secs * 1000)
+  }
+  private hideCard() {
+    this.card?.remove()
+    this.card = null
+    if (this.cardKey) document.removeEventListener('keydown', this.cardKey)
+    this.cardKey = null
+  }
+
+  /** quiet: from the card, no panel opens if there is no video */
+  private async watch(id: string, quiet = false) {
     if (this.busy) return
     this.busy = true
     this.fill()
@@ -139,6 +204,7 @@ export default class Videos {
     if (r.status !== 'completed' || !r.rewardToken) {
       if (r.retryAfterMs) this.until = performance.now() + r.retryAfterMs
       const why = 'No video right now, try again later'
+      if (quiet) return this.on.toast(why)
       if (!this.isOpen) return this.open(why)
       this.say(why)
       this.fill()

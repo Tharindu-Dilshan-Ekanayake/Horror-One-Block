@@ -37,7 +37,8 @@ export type ShopsHost = {
 }
 
 const SIZE_KEY = 'horror-party-size'
-const SIZES = ['', 'SOLO', 'DUO', 'TRIO', 'SQUAD', 'FULL PARTY']
+/** what a party of this many is called */
+const sizeName = (n: number) => (n === PARTY_MOST ? 'FULL PARTY' : (['', 'SOLO', 'DUO', 'TRIO', 'SQUAD'][n] ?? `${n} PLAYERS`))
 const TITLES: Record<Page, string> = { shop: 'SHOP', lucky: 'LUCKY BLOCKS', kits: 'KIT SHOP', worlds: 'MY WORLDS', play: 'NEW GAME', range: 'SHOOTING RANGE', trophies: 'TROPHIES' }
 
 const picture = (src: string, cls = '') => {
@@ -406,7 +407,7 @@ export default class Shops {
     const set = (v: number) => {
       this.size = Math.max(1, Math.min(most, v))
       n.textContent = String(this.size)
-      what.textContent = SIZES[this.size]
+      what.textContent = sizeName(this.size)
       seats.replaceChildren(...Array.from({ length: this.size }, () => el('i')))
       minus.disabled = this.size === 1
       plus.disabled = this.size === most

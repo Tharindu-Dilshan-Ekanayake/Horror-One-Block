@@ -12,7 +12,7 @@
  *
  * One Block Horror (the game a player gets): a new single player world; its fifth night (the blood moon) on a
  * built base, with as many monsters as there ever are and a herd of animals; the one block mined among them;
- * then a party of five by day.
+ * then a party of sixteen by day.
  *
  * The islands (?isles): the page opens in a room by itself, as for a player. Views: the player's own island, where they come in; all six islands from above; the event island by day and at night
  * (fireworks on MEDIUM / HIGH). Then a second room with six players and every island built full (full.mjs:
@@ -106,23 +106,24 @@ const devices = [
   { name: 'weakpc', preset: 'LOW', width: 1366, height: 768, scale: 1, slower: 4, mobile: false }
 ].filter(d => !only || d.name === only)
 
-/** One Block Horror's views: a world of one's own with the fifth night in it, then a party of five */
+/** One Block Horror's views: a world of one's own with the fifth night in it, then a party of sixteen */
 const horror = async ({ page, home, tools, slow, measure, play }) => {
   const until = async (js, what) => {
     for (let i = 0; i < 160; i++, await sleep(250)) if (await page.eval(js).catch(() => false)) return
     throw new Error(`One Block Horror: ${what}`)
   }
-  // the lobby, seven others walking about in it
-  const crowd = await fillLobby(PORT, 7)
+  // the lobby, fifteen others walking about in it
+  const crowd = await fillLobby(PORT, 15)
   try {
     await page.goto(home)
     await until('!!window.__game && __game.ui.inLobby && !__game.ui.enterScreen.open && !!__game.ui.lobby.room', 'the lobby did not open')
     await tools()
     await play(`G.control.setFlying(false); G.control.teleport(0.5, 64, 9); G.control.camera.rotation.set(-0.15, 0, 0, 'YXZ')`)
     // (their avatars come one a second)
-    await sleep(9000)
+    await sleep(19000)
     await slow(true)
-    await measure('horror: the lobby, eight players')
+    log(`  (${await page.eval('[...G.network.remotePlayers.tracked.values()].filter(s => s.avatar?.drawn).length')} of ${await page.eval('G.network.remotePlayers.tracked.size')} others drawn as their avatars)`)
+    await measure('horror: the lobby, sixteen players')
     // a round at the shooting range, its nine targets up and an SMG fired without end
     await play(`G.ui.lobby.shops.on.shoot('smg')
       window.R = setInterval(() => { const r = G.ui.lobby.range; if (!r.firing) return; r.left = 20; G.control.inventory.slots[0].damage = 0
@@ -225,16 +226,18 @@ const horror = async ({ page, home, tools, slow, measure, play }) => {
   await measure('horror: the open bag')
   await play('G.ui.inventoryScreen.close()')
   await slow(false)
-  const party = await fillParty(PORT, 5)
+  const party = await fillParty(PORT, 16)
   try {
     await page.goto(`${home}&join=${party.code}`)
     await until('!!window.__game && __game.ui.playing && !__game.ui.enterScreen.open && !!__game.ui.horror && __game.network.connected', 'the page did not join the party')
     await tools()
     await play(`G.control.setFlying(false); G.control.camera.rotation.set(-0.1, 0, 0, 'YXZ')`)
+    await sleep(19000)
     await slow(true)
-    await measure('horror: a party of five')
+    log(`  (${await page.eval('[...G.network.remotePlayers.tracked.values()].filter(s => s.avatar?.drawn).length')} of ${await page.eval('G.network.remotePlayers.tracked.size')} others drawn as their avatars)`)
+    await measure('horror: a party of sixteen')
     const seen = await page.eval('G.network.room.state.players.size')
-    if (seen !== 5) throw new Error(`${seen} players in the party`)
+    if (seen !== 16) throw new Error(`${seen} players in the party`)
   } finally {
     await party.leave()
   }

@@ -15,7 +15,7 @@ import { buildTree } from './trees.ts'
 const FLOOR = 63
 export const LOBBY_FEET = FLOOR + 1
 export const LOBBY_SPAWN = { x: 0.5, y: LOBBY_FEET, z: 15.5 }
-/** how many are in one lobby at most */
+/** how many are in one lobby at most (plots.ts HORROR_SEATS) */
 export const LOBBY_SEATS = 16
 /** nobody walks further out than this from the middle (a fall lands back at the spawn) */
 const EDGE = 37
@@ -288,7 +288,7 @@ export const generateLobby = (cx: number, cz: number, out: Uint16Array) => {
 
 // ------------------------------------------------------------ the rules of the pads
 
-export const PARTY_MOST = 5
+export const PARTY_MOST = 16
 /** seconds a party waits for the seats still free, and until it leaves once they are taken */
 const WAIT_S = 30
 const LEAVE_S = 3

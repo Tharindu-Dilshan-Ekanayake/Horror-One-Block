@@ -27,6 +27,27 @@ export const setGuiScale = (s: number) => {
   fitLayoutNow()
 }
 
+/** Boxity's toolbar (bottom, right) and chat under it, top left, in CSS pixels: kept free of the game's buttons */
+const reserved = { b: 60, r: 330, chatB: 0, chatR: 0 }
+export const setReserved = (areas: readonly { id: string; left: number; top: number; width: number; height: number }[]) => {
+  const root = document.documentElement.style
+  for (const a of areas) {
+    const b = Math.round(a.top + a.height)
+    const r = Math.round(a.left + a.width)
+    if (a.id === 'toolbar') {
+      reserved.b = b
+      reserved.r = r
+      root.setProperty('--ui-b', `${b}px`)
+      root.setProperty('--ui-r', `${r}px`)
+    } else if (a.id === 'chat') {
+      reserved.chatB = b
+      reserved.chatR = r
+      root.setProperty('--chat-b', `${b}px`)
+      root.setProperty('--chat-r', `${r}px`)
+    }
+  }
+}
+
 export const fitLayout = () => {
   // the window's size, read when it changes: read when the GUI scale was applied (right after the menus
   // were built) it made the browser lay the whole page out there and then (a sixth of a second on a
@@ -38,7 +59,7 @@ export const fitLayout = () => {
     const tc = Math.max(0.9, Math.min(1.35, Math.min(w, h) / 400))
     const landscapeTouch = isMobile && w > h
     const room = landscapeTouch ? w - 2 * SIDE * tc : w - 12
-    const k = Math.max(0.55, Math.min(guiScale, room / (isMobile ? HOTBAR : HOTBAR_PC)))
+    const k = Math.max(0.48, Math.min(guiScale, room / (isMobile ? HOTBAR : HOTBAR_PC)))
     // (each change restyles the whole page: only when a value really changed)
     const now = `${k.toFixed(3)} ${tc.toFixed(3)} ${h >= w}`
     if (now === set) return
@@ -77,11 +98,19 @@ const fitScreens = () => {
     const close = document.getElementById('tc-inv')?.getBoundingClientRect()
     const shown = !!close && close.height > 0
     const upright = H >= W
-    const top = shown && upright ? close.bottom + 6 : 0
+    let top = shown && upright ? close.bottom + 6 : 0
     const side = shown && !upright ? W - close.left + 6 : 0
-    const scale = Math.min(1, (W - 12 - 2 * side) / w, (H - 12 - top) / h)
+    let scale = Math.min(1, (W - 12 - 2 * side) / w, (H - 12 - top) / h)
+    // (not under Boxity's toolbar either)
+    if (top < reserved.b && (W - w * scale) / 2 < reserved.r && (H - h * scale) / 2 < reserved.b) {
+      top = reserved.b + 4
+      scale = Math.min(scale, (H - 12 - top) / h)
+    }
     // (lower only as far as it needs: the room above a small screen may be enough already)
-    const down = Math.max(0, top - (H - h * scale) / 2)
+    const above = (H - h * scale) / 2
+    let down = Math.max(0, top - above)
+    // (upright there is room under the chat too, or nearly)
+    if (upright && (W - w * scale) / 2 < reserved.chatR) down = Math.max(down, Math.min(above - 6, reserved.chatB + 4 - above))
     const s = scale.toFixed(3)
     el.style.setProperty('--fit', s)
     el.style.setProperty('--fit-down', `${Math.round(down)}px`)

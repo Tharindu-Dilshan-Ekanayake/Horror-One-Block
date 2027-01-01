@@ -8,7 +8,7 @@ gameplayAds: false
 rewards: true
 videoItems: true
 screens: [menu, lobby, panel, gameplay]
-roomSize: 6
+roomSize: 16
 seatCap: 36
 sdk: https://sdk.bloxity.io/v1/legion-sdk.min.js
 serverTest:
@@ -29,10 +29,10 @@ the design changes.
 - **canDie: true** - the game is a horror on one block over the void: monsters, falls and hunger kill.
   The game shows its own death screen ([ui/hud](client/src/ui/hud/index.ts)) and the player comes back on
   their block with everything they carried.
-- **roomSize: 6** - the most players of any game room (`ROOM_SEATS` in [sim/plots.ts](server/src/sim/plots.ts),
-  the building game behind `?isles`); a One Block Horror world takes 5 of them, one for each block
-  (`ISLE_SLOTS` in [sim/oneblock.ts](server/src/sim/oneblock.ts)). The lobby before a game is a room of its own
-  for up to 16 ([rooms/LobbyRoom.ts](server/src/rooms/LobbyRoom.ts)).
+- **roomSize: 16** - the most players of any game room (`HORROR_SEATS` in [sim/plots.ts](server/src/sim/plots.ts)):
+  a One Block Horror world takes 16, one for each block (`ISLE_SLOTS` in [sim/oneblock.ts](server/src/sim/oneblock.ts)),
+  and the lobby before a game, a room of its own, as many ([rooms/LobbyRoom.ts](server/src/rooms/LobbyRoom.ts)).
+  The building game behind `?isles` takes 6.
 - **Rooms and friends** - inviting is Boxity's: the game tells it the room (`game.updateRoom`) and
   `?roomId=` opens the game in it. A party's private room is in no list; its server tells who has the
   room's id the way in (`POST /api/rooms/way` in [api/menu.ts](server/src/api/menu.ts)). A party also has a

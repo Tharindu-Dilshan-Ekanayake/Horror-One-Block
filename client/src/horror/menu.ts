@@ -9,7 +9,7 @@ import type { PartyInfo } from '../network'
 
 /** players in a party (the server: sim/oneblock.ts ISLE_SLOTS) */
 const PARTY_MIN = 2
-const PARTY_MAX = 5
+const PARTY_MAX = 16
 const PARTY_KEY = 'horror-party-size'
 
 export type MenuHost = {

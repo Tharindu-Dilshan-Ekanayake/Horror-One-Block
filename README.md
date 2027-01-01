@@ -35,7 +35,7 @@ monsters, and the nights bring the rest.
 
 - **The lobby** (`server/src/sim/lobby.ts` the plaza and the pads' rules, `server/src/rooms/LobbyRoom.ts` up to 16 players,
   `client/src/horror/lobby.ts` the page): a small plaza at dusk, seen from behind one's own avatar. Four PLAY pads: the
-  first on one chooses the party's size (1 to 5) and it leaves 3 s after the last seat is taken, or after 30 s; the
+  first on one chooses the party's size (1 to 16) and it leaves 3 s after the last seat is taken, or after 30 s; the
   host's page makes the world and the others follow its code. Without a server the lobby still opens, for playing alone.
   Its light is in the floor: nothing tall stands before the pads. `?menu` opens the plain menu instead (also what comes
   when the lobby cannot load).
@@ -77,7 +77,7 @@ monsters, and the nights bring the rest.
   smelted on the way, no table or furnace needed). SORT tidies the bag and chests, TAKE ALL empties a chest. **Build kits** (`sim/buildkits.ts`: floor, bridge, fence, shelter, tower) are put up whole
   with one press, green lines show where.
 - **Alone or together** (`client/src/horror/menu.ts`): Play Alone lists the worlds on this device (rules in a
-  worker of the page, saved there); Play With Friends makes a party of 2 to 5. A party waits on a red bar until
+  worker of the page, saved there); Play With Friends makes a party of 2 to 16. A party waits on a red bar until
   everyone is in (code, link), then all start at once, each with a block of their own beside the others'. The rules are
   the same in both. Play With Anyone joins an open world.
 - **The block** (`server/src/sim/content/data/oneblock.ts`): eleven phases, The Clearing to The Wyrm Wakes, each
@@ -105,7 +105,7 @@ monsters, and the nights bring the rest.
 - **What the page draws** (`client/src/horror/`, loaded with the first world): `play.ts` the HUD, `screens.ts` furnace and
   trader, `skyline.ts` the ruins and the thing in the sky (2 draw calls), `haunts.ts` (at most 2).
 - **Tests**: `npm --prefix server run horrortest` (the rules alone, the lobby's too), `npm --prefix client run perftest -- --game horror`
-  (the lobby with eight players, the shooting range, turrets and airdrops, a gun fired among the monsters of a blood moon, a party of five...).
+  (the lobby with sixteen players, the shooting range, turrets and airdrops, a gun fired among the monsters of a blood moon, a party of sixteen...).
 
 ## The islands (2026-12-28)
 

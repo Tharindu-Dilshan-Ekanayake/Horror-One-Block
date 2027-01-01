@@ -756,6 +756,10 @@ export default class HorrorPlay {
 
   // ------------------------------------------------------------ furnace, trader
 
+  /** nothing to fear just now: by day, not the first, nobody near to fight (the card with a free item) */
+  calm() {
+    return this.on && !this.now.night && this.now.day > 1 && this.now.left > 20 && !this.foe && !this.host.control.captive && !this.host.control.survival.dead
+  }
   get isOpen() {
     return !!this.furnace?.isOpen || !!this.trade?.isOpen || this.mods.isOpen
   }
