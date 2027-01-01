@@ -406,6 +406,10 @@ body {
   text-shadow: 3px 3px 0 #3f0000;
 }
 .death .kept { display: none; margin: 0 0 14px; color: #fff; font-size: 1.2rem; }
+.death.away { display: none; }
+/* back where one fell, for a video (horror/videos.ts) */
+.death #revive { margin-bottom: 12px; color: #fff; background: #2f8a2a; }
+.death #revive.hidden { display: none; }
 .death .button:disabled {
   opacity: 0.6;
   cursor: default;
@@ -2001,27 +2005,6 @@ body.oneblock:has(> .fps:not(.hidden)) .effects-list { top: calc(100px + var(--s
    it had room for less than one row) */
 
 /* ---------------------------------------------------------------- achievements */
-
-/* ---- Invite a friend (ui/invite): the title's gift button, the pause menu's Invite, the card ---- */
-
-/* the pause menu's row (Guide hidden): Options, Achievements, Invite in one line, each as wide as its words
-   need, as wide as the title's row of three (the older rule made each button the whole row) */
-/* narrow, or a short landscape phone (the mode step's row of three reaches near the corner): only "Invite" */
-.invite {
-  z-index: 8;
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
-  font-family: 'Pixelify Sans', Avenir, Helvetica, Arial, sans-serif;
-  text-shadow: 2px 2px 0 #000;
-}
-.invite.hidden { display: none; }
 
 /* touch: the joystick and buttons keep the corners; the tracker sits under the top edge still */
 

@@ -399,6 +399,7 @@ export default class UI {
     boxity.onRespawn.on(() => {
       if (!this.playing) return
       if (this.hud.deathOpen) this.hud.hideDeath()
+      this.videos?.respawned()
       control.respawn(this.spawn.x, this.spawn.y, this.spawn.z)
     })
 
@@ -1891,6 +1892,7 @@ export default class UI {
     this.crossHair.classList.add('hidden')
     this.world.died(true)
     this.hud.showDeath()
+    if (this.world.horror && boxity.adsAvailable()) void this.loadVideos().then(v => { if (this.hud.deathOpen) void v.died(this.hud.death, this.hud.reviveButton, () => this.backWhereFell()) }).catch(() => undefined)
     !isMobile && this.control.control.unlock()
   }
 
@@ -1900,10 +1902,26 @@ export default class UI {
     // the horror: in their bed, if it still stands
     const bed = this.world.horror ? this.bed : null
     if (bed && isBed(this.terrain.getBlock(bed.x, bed.y, bed.z))) at = { x: bed.x + 0.5, y: bed.y + 0.6, z: bed.z + 0.5 }
+    this.videos?.respawned()
     this.control.respawn(at.x, at.y, at.z)
     this.world.died(false)
     this.crossHair.classList.remove('hidden')
     !isMobile && this.control.control.lock()
+  }
+
+  /** revived (horror/videos.ts): where they last stood, if it is still there, else as after Respawn */
+  private backWhereFell() {
+    if (!this.playing || !this.hud.deathOpen) return false
+    this.hud.hideDeath()
+    const s = this.control.stood
+    const y = Math.floor(s.y - 0.05)
+    const there = s.y >= 0 && this.terrain.getBlock(Math.floor(s.x), y, Math.floor(s.z)) > 0
+    const at = there ? s : this.spawn
+    this.control.respawn(at.x, at.y, at.z)
+    this.world.died(false, at)
+    this.crossHair.classList.remove('hidden')
+    !isMobile && this.control.control.lock()
+    return true
   }
 
   /**

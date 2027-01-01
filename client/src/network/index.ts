@@ -1011,8 +1011,8 @@ export default class Network {
     this.room?.send('eat', { seq })
   }
 
-  sendDead = (seq: number, dead: boolean) => {
-    this.room?.send('dead', { seq, dead })
+  sendDead = (seq: number, dead: boolean, at?: { x: number; z: number }) => {
+    this.room?.send('dead', at ? { seq, dead, x: at.x, z: at.z } : { seq, dead })
   }
 
   /** health / hunger for saving (simulated locally) */

@@ -221,8 +221,9 @@ declare global {
 
     /** (an older SDK has none) */
     videoRewards?: {
-      getConfig(): Promise<unknown>
+      getConfig(): Promise<{ revive?: { enabled?: boolean; perRun?: number } } | null>
       watchItem(id: string): Promise<LegionVideo>
+      watchRevive(): Promise<LegionVideo>
     }
 
     deathScreen: {

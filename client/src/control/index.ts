@@ -1366,6 +1366,8 @@ export default class Control {
    * drawn, so the player waits where they are (looking round only), nothing moves or mines.
    */
   held = false
+  /** where the player last stood alive (a revive brings them back there, not into the void) */
+  readonly stood = { x: 0, y: -1, z: 0 }
   /** a jump far from where the player was (a respawn, a gate, another island): the land there may not be drawn yet */
   onFar: ((x: number, z: number) => void) | null = null
 
@@ -1610,6 +1612,11 @@ export default class Control {
     const climbRise = ladder ? Math.max(0, b.vy) * dt : 0
     moveBody(this.terrain, b, dt, sneaking && b.onGround, ladder && !dead, false)
     if (!dead) this.bumpPlayers(b, x0, z0, dt, sneaking && b.onGround)
+    if (b.onGround && !dead) {
+      this.stood.x = b.x
+      this.stood.y = b.y
+      this.stood.z = b.z
+    }
     // flying down onto the ground lands
     if (flying && b.onGround && b.vy <= 0) this.setFlying(false)
     const stepped = b.y - y0 - climbRise

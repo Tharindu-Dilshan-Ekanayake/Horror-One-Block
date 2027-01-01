@@ -64,6 +64,7 @@ monsters, and the nights bring the rest.
 - **Free items** (`content/data/videos.ts` the list, `server/src/videoRewards.ts` the counting, `horror/videos.ts` the panel): under the bag
   and in the lobby, only inside Boxity: 64 ammo or a med kit for a video, a flare for 2, a turret for 3, a flamethrower for 5. The
   server checks each video with Boxity and keeps the count; an item waits there until its player is in a world, alive.
+  The death screen has a Revive there too: a video, and one is back where one fell. Respawn stays free and at once.
 - **Out of a game**: FREE ITEMS, OPTIONS and LEAVE are under the bag. In Boxity, Escape opens Boxity's menu (Invite is there too);
   outside it, the game's own pause menu.
 - **Modifiers** (`content/data/modifiers.ts`, `sim/horror.ts` `openVote`, `horror/mods.ts`): each morning three to choose from (key L or the button); the one with

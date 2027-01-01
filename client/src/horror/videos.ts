@@ -1,11 +1,11 @@
 /**
  * Items for watching videos (server/src/videoRewards.ts; the list: sim/content/data/videos.ts): a panel opened
  * from the bag and from the lobby. Boxity plays the video and the game server checks it, counts it and hands the
- * item out. Nothing here runs per frame; the panel is made when it first opens.
+ * item out. Also the Revive button of the death screen (Respawn beside it is free). Nothing here runs per frame; the panel is made when it first opens.
  */
 import './videos.css'
 import { boxity } from '../bloxity'
-import { videoState, videoTake, videoWatched, type VideoState } from '../network/api'
+import { videoRevive, videoState, videoTake, videoWatched, type VideoState } from '../network/api'
 import { VIDEO_BY_ID } from '../../../server/src/sim/content/data/videos.ts'
 import { button, el, own } from './menu'
 import { iconOf } from './roll'
@@ -50,7 +50,11 @@ export default class Videos {
     document.addEventListener('keydown', e => e.key === 'Escape' && this.close())
     document.body.append(this.root)
     // the player lands back in the game, not in this panel
-    boxity.onAdBreak.on(active => active && this.hide())
+    boxity.onAdBreak.on(active => {
+      if (!active) return
+      this.hide()
+      if (this.reviving) this.deathScreen?.classList.add('away')
+    })
   }
 
   open(say = '') {
@@ -158,6 +162,66 @@ export default class Videos {
       }
     }
     this.on.toast('The video could not be counted: check your internet', 4500)
+  }
+
+  // ---- back where one fell
+  private deathScreen: HTMLElement | null = null
+  private reviving = false
+  /** this death (a number each), video revives since the last respawn, and revives paid for but not used */
+  private death = 0
+  private revives = 0
+  private kept = 0
+  /** the player died: Revive beside Respawn, if Boxity has a video. back: bring them back (false: they are back already) */
+  async died(screen: HTMLElement, b: HTMLButtonElement, back: () => boolean) {
+    const death = ++this.death
+    this.deathScreen = screen
+    const most = this.kept ? 0 : await boxity.revives()
+    if (death !== this.death || (!this.kept && this.revives >= most)) return
+    b.textContent = this.kept ? 'Revive' : '\u25b6 Revive here'
+    b.title = this.kept ? '' : 'Watch a video, come back where you fell'
+    b.disabled = false
+    b.classList.remove('hidden')
+    b.onclick = () => void this.revive(screen, b, back)
+  }
+  /** back by Respawn: the next death has its revives again */
+  respawned() {
+    this.death++
+    this.revives = 0
+  }
+  private async revive(screen: HTMLElement, b: HTMLButtonElement, back: () => boolean) {
+    if (this.reviving) return
+    const death = this.death
+    b.disabled = true
+    if (!this.kept) {
+      this.reviving = true
+      const ok = await this.paid()
+      this.reviving = false
+      if (!ok) {
+        screen.classList.remove('away')
+        b.textContent = 'No video right now'
+        return
+      }
+      this.kept++
+    }
+    // (they pressed Respawn meanwhile: it is not lost)
+    if (death !== this.death || !back()) return this.on.toast('Your revive is kept for the next time', 4000)
+    this.death++
+    this.kept--
+    this.revives++
+  }
+  /** a video watched to its end, and the server says it counts */
+  private async paid() {
+    const r = await boxity.watchRevive().catch(() => null)
+    if (r?.status !== 'completed' || !r.rewardToken) return false
+    for (const ms of TELL_AGAIN) {
+      await wait(ms)
+      try {
+        return (await videoRevive(r.rewardToken)).ok
+      } catch (e) {
+        console.warn('[videos] the revive is not counted yet', e)
+      }
+    }
+    return false
   }
 
   /** what was earned and is not in a bag yet: into this world's */
