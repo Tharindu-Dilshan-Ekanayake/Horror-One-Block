@@ -17,7 +17,7 @@ export type OptionsHost = {
 }
 
 type NumKey = 'fov' | 'distLow' | 'distMedium' | 'distHigh' | 'gui' | 'master' | 'music' | 'sfx' | 'sensitivity'
-type BoolKey = 'clouds' | 'showFps' | 'invert' | 'bobbing' | 'speedFov' | 'nameTags' | 'bubbles' | 'goals' | 'chat'
+type BoolKey = 'clouds' | 'showFps' | 'invert' | 'bobbing' | 'speedFov' | 'nameTags' | 'bubbles' | 'goals' | 'chat' | 'scares'
 type PageId = 'main' | 'video' | 'sounds' | 'controls' | 'keys' | 'access' | 'online' | 'chat' | 'language'
 
 type Item = { wide?: boolean } & (
@@ -267,6 +267,7 @@ export default class OptionsScreen {
           { kind: 'toggle', key: 'showFps', text: 'Show FPS' },
           { kind: 'toggle', key: 'bobbing', text: 'Hand Bobbing' },
           { kind: 'toggle', key: 'speedFov', text: 'Speed FOV' },
+          { kind: 'toggle', key: 'scares', text: 'Jump Scares (Horror)', wide: true },
           { kind: 'toggle', key: 'goals', text: 'Goal Guide (Survival)', on: 'Shown', off: 'Hidden', wide: true },
           { kind: 'toggle', key: 'nameTags', text: 'Player Name Tags', on: 'Shown', off: 'Hidden', wide: true }
         ],

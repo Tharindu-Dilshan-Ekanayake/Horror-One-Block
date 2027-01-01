@@ -15,7 +15,7 @@
 import * as THREE from 'three'
 import { mergeBufferGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils'
 import { paintMobSkins } from './skins'
-import { FLAG_CAPTAIN, FLAG_SHEARED, FLAG_SITTING, FLAG_TAMED, VARIANT_SADDLE } from '../../../server/src/sim/mobs.ts'
+import { POSE_AWAKE, POSE_CLIMB, POSE_HOLD, FLAG_CAPTAIN, FLAG_SHEARED, FLAG_SITTING, FLAG_TAMED, VARIANT_SADDLE } from '../../../server/src/sim/mobs.ts'
 
 type Part = {
   /** box size in px */
@@ -34,6 +34,8 @@ type Part = {
   material?: number
   /** walking: how far it swings (radians at full stride; the sign sets the phase) */
   swing?: number
+  /** painted with the rest, not drawn */
+  hidden?: boolean
   /** the swing turns about Y (a spider's sideways legs) instead of X */
   swingY?: boolean
   /** a head that can bow (a grazing sheep, cow, pig or chicken): it turns down about this point (px; on
@@ -288,7 +290,93 @@ const ROBE_BODY: Part[] = [
   { size: [4, 12, 4], uv: [32, 16], pivot: [6, 24, 0], offset: [0, -6, 0], rot: [-0.35, 0, 0], swing: -0.2 }
 ]
 
+/**
+ * The One Block horror's own (server/src/sim/horror.ts). Poses are models of their own, with the same skin:
+ * a mimic awake (a); climbing over an edge or holding somebody: BARE, below.
+ */
+const CRAWLER_BODY: Part[] = [
+  // a long pale head hung low, its jaw dropped open; a bent back with the spine showing
+  { size: [7, 8, 7], uv: [0, 0], pivot: [0, 17, 11], offset: [0, 0, 1], rot: [0.25, 0, 0] },
+  { size: [5, 3, 5], uv: [28, 0], pivot: [0, 11.5, 13], rot: [0.55, 0, 0] },
+  { size: [8, 15, 5], uv: [0, 16], pivot: [0, 15, 2], rot: [1.15, 0, 0] },
+  { size: [2, 14, 2], uv: [26, 16], pivot: [0, 18, 1], rot: [1.15, 0, 0] }
+]
+const crawlerArm = (x: number, rot: number, swing: number): Part => ({ size: [2, 20, 2], uv: [36, 16], pivot: [x, 18, 7], offset: [0, -9, 0], rot: [rot, 0, 0], swing })
+const crawlerLeg = (x: number, swing: number): Part => ({ size: [3, 13, 3], uv: [46, 16], pivot: [x, 12, -5], offset: [0, -6, 0], rot: [0.1, 0, 0], swing })
+const WATCHER_BODY: Part[] = [
+  // three and a half blocks of thin dark: a small white head, antlers, ribs
+  { size: [6, 8, 6], uv: [0, 0], pivot: [0, 52, 1] },
+  { size: [1, 10, 1], uv: [24, 0], pivot: [-2.5, 60, 0], rot: [0, 0, 0.45] },
+  { size: [1, 10, 1], uv: [24, 0], pivot: [2.5, 60, 0], rot: [0, 0, -0.45] },
+  { size: [5, 1, 1], uv: [30, 0], pivot: [-6, 62, 0], rot: [0, 0, 0.3] },
+  { size: [5, 1, 1], uv: [30, 0], pivot: [6, 62, 0], rot: [0, 0, -0.3] },
+  { size: [8, 18, 4], uv: [0, 16], pivot: [0, 39, 0] },
+  { size: [2, 30, 2], uv: [32, 16], pivot: [-2, 30, 0], offset: [0, -15, 0], swing: 0.35 },
+  { size: [2, 30, 2], uv: [32, 16], pivot: [2, 30, 0], offset: [0, -15, 0], swing: -0.35 }
+]
+const watcherArm = (x: number, rot: number, swing: number): Part => ({ size: [2, 32, 2], uv: [40, 16], pivot: [x, 47, 0], offset: [0, -16, 0], rot: [rot, 0, 0], swing })
+const SHROUD_BODY: Part[] = [
+  // a hood with nothing in it but two lights, a torn cloak that ends in rags
+  { size: [8, 8, 8], uv: [0, 0], pivot: [0, 24, 0] },
+  { size: [12, 14, 6], uv: [0, 16], pivot: [0, 13, -0.5] },
+  { size: [10, 9, 4], uv: [0, 38], pivot: [0, 3, -2.5], rot: [0.35, 0, 0], swing: 0.12 }
+]
+const shroudArm = (x: number, rot: number): Part => ({ size: [2, 15, 2], uv: [40, 16], pivot: [x, 19, 1], offset: [0, -7, 0], rot: [rot, 0, 0], swing: 0.1 })
+const MIMIC_LEGS: Part[] = legs4([2, 5, 2], [48, 40], 5, 2.5, 5, -5, 0.8)
+
 export const MOB_MODELS: Record<string, MobModel> = {
+  // Pale Crawler (64x32)
+  36: { texSize: [[64, 64]], glow: 0.12, parts: [...CRAWLER_BODY, crawlerArm(-5, -0.35, 0.55), crawlerArm(5, -0.35, -0.55), crawlerLeg(-3, -0.6), crawlerLeg(3, 0.6)] },
+  // the Watcher (64x64)
+  37: { texSize: [[64, 64]], glow: 0.18, parts: [...WATCHER_BODY, watcherArm(-5, 0.05, 0.12), watcherArm(5, 0.05, -0.12)] },
+  // Shroud (64x64)
+  38: { texSize: [[64, 64]], glow: 0.2, parts: [...SHROUD_BODY, shroudArm(-7, -0.9), shroudArm(7, -0.9)] },
+  // Mimic (64x64): a chest; awake: its lid up, teeth, a tongue, legs
+  39: {
+    texSize: [[64, 64]],
+    parts: [
+      { size: [14, 10, 14], uv: [0, 0], pivot: [0, 5, 0] },
+      { size: [14, 4, 14], uv: [0, 24], pivot: [0, 12, 0] },
+      { size: [2, 4, 1], uv: [0, 0], pivot: [0, 9, 7.5] }
+    ]
+  },
+  '39a': {
+    texSize: [[64, 64]],
+    painter: '39',
+    parts: [
+      { size: [14, 10, 14], uv: [0, 0], pivot: [0, 9, 0] },
+      { size: [14, 4, 14], uv: [0, 24], pivot: [0, 14, -7], offset: [0, 2, 7], rot: [-0.75, 0, 0], swing: 0.25 },
+      { size: [2, 4, 1], uv: [0, 0], pivot: [0, 12, 7.5] },
+      { size: [12, 3, 0], uv: [0, 44], pivot: [0, 15.5, 6.4] },
+      { size: [12, 3, 0], uv: [0, 48], pivot: [0, 14, -7], offset: [0, -1.5, 13.2], rot: [-0.75, 0, 0], swing: 0.25 },
+      { size: [4, 1, 12], uv: [26, 44], pivot: [0, 14.5, 9], rot: [0.35, 0, 0] },
+      ...MIMIC_LEGS
+    ]
+  },
+  // the Double (64x64): somebody like any player; shown for what it is: the head on its side, arms to the ground
+  40: {
+    texSize: [[64, 64]],
+    parts: [
+      { size: [8, 8, 8], uv: [0, 0], pivot: [0, 28, 0] },
+      { size: [8, 12, 4], uv: [16, 16], pivot: [0, 18, 0] },
+      { size: [4, 12, 4], uv: [40, 16], pivot: [-6, 24, 0], offset: [0, -6, 0], swing: -0.7 },
+      { size: [4, 12, 4], uv: [32, 48], pivot: [6, 24, 0], offset: [0, -6, 0], swing: 0.7 },
+      { size: [4, 12, 4], uv: [0, 16], pivot: [-2, 12, 0], offset: [0, -6, 0], swing: 0.8 },
+      { size: [4, 12, 4], uv: [16, 48], pivot: [2, 12, 0], offset: [0, -6, 0], swing: -0.8 }
+    ]
+  },
+  '40a': {
+    texSize: [[64, 64]],
+    glow: 0.15,
+    parts: [
+      { size: [8, 9, 8], uv: [0, 0], pivot: [1.5, 27, 3.5], rot: [0.2, 0, 0.55] },
+      { size: [8, 12, 4], uv: [16, 17], pivot: [0, 17, 1], rot: [0.35, 0, 0] },
+      { size: [3, 20, 3], uv: [40, 17], pivot: [-6, 23, 3], offset: [0, -9, 0], rot: [-1.15, 0, 0.12], swing: 0.3 },
+      { size: [3, 20, 3], uv: [40, 40], pivot: [6, 23, 3], offset: [0, -9, 0], rot: [-1.15, 0, -0.12], swing: -0.3 },
+      { size: [4, 12, 4], uv: [0, 17], pivot: [-2, 12, 0], offset: [0, -6, 0], swing: 0.95 },
+      { size: [4, 12, 4], uv: [16, 48], pivot: [2, 12, 0], offset: [0, -6, 0], swing: -0.95 }
+    ]
+  },
   // zombie (64x64): arms stretched forward
   0: { texSize: [[64, 64]], parts: ZOMBIE_PARTS },
   // skeleton (64x32): thin limbs
@@ -546,7 +634,27 @@ export const MOB_MODELS: Record<string, MobModel> = {
 /** which model draws a mob: its type, or a variant for its state */
 /** the plain model keys, made once (modelKey runs for every mob every frame) */
 const TYPE_KEYS: string[] = []
+/**
+ * The horror's monsters while they climb over an edge or hold somebody: without the arms of their model (which
+ * parts those are), as the long ones of arms.ts are drawn then. 'n' after the type; the same skin.
+ */
+const BARE: Record<number, [key: string, arms: [number, number]]> = {
+  0: ['0', [2, 3]], 1: ['1', [2, 3]], 12: ['12', [2, 3]], 13: ['13', [2, 3]], 36: ['36', [4, 5]], 37: ['37', [8, 9]], 38: ['38', [3, 4]], 40: ['40a', [2, 3]]
+}
+const BARE_KEYS: Record<number, string> = {}
+for (const t in BARE) {
+  const [key, arms] = BARE[t]
+  const m = MOB_MODELS[key]
+  MOB_MODELS[(BARE_KEYS[t] = `${t}n`)] = { ...m, painter: m.painter ?? key, parts: m.parts.map((p, i) => (i === arms[0] || i === arms[1] ? { ...p, hidden: true } : p)) }
+}
+/** the key of the whole model again (a monster shot while it climbs falls with its arms on) */
+export const wholeKey = (key: string) => (key.endsWith('n') ? BARE[Number(key.slice(0, -1))][0] : key)
 export const modelKey = (type: number, flags: number, variant = 0) => {
+  if (variant & (POSE_CLIMB | POSE_HOLD) && type in BARE_KEYS) return BARE_KEYS[type]
+  if (type === 40) return variant & POSE_AWAKE ? '40a' : '40'
+  if (type >= 36 && type <= 39) {
+    if (type === 39) return variant & POSE_AWAKE ? '39a' : '39'
+  }
   if (type === 5 && flags & FLAG_SHEARED) return '5s'
   if (type === 33 && variant & VARIANT_SADDLE) return '33s'
   if (type === 8 && flags & FLAG_TAMED) return flags & FLAG_SITTING ? '8ts' : '8t'
@@ -620,7 +728,7 @@ export const buildMobModel = (key: string) => {
   // parts sorted by material, then ONE group per material: three r137's mergeBufferGeometries(useGroups)
   // numbers groups by part (not by material), which drew only the first parts of a two-skin model (the
   // sheep) and made a ray that reached it throw (no material for group 2+): it could not be hit
-  const parts = model.parts.map((p, i) => ({ p, i, mi: p.material ?? 0 })).sort((a, b) => a.mi - b.mi || a.i - b.i)
+  const parts = model.parts.map((p, i) => ({ p, i, mi: p.material ?? 0 })).filter(({ p }) => !p.hidden).sort((a, b) => a.mi - b.mi || a.i - b.i)
   const geos = parts.map(({ p, mi }) => boxGeometry(p, model.texSize[mi][0], model.texSize[mi][1]))
   const merged = mergeBufferGeometries(geos, false)
   merged.clearGroups()

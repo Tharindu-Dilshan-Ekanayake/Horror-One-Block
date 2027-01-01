@@ -1,4 +1,4 @@
-# Build Your Pixel Island game server for Boxity Legion hosting (game id: build-your-pixel-island).
+# Horror One Block game server for Boxity Legion hosting (game id: horror-one-block).
 #
 #   - listens on $PORT (Legion injects it; 2567 when run by hand)
 #   - GET /health answers 200 at once (the readiness / liveness probes)
@@ -7,8 +7,8 @@
 #     and gives its world back, then the process exits; browsers resolve again and rejoin the new pod
 #   - MONGODB_URI (injected, one database per game + channel) is the world store
 #
-# Build from this folder:  docker build -t build-your-pixel-island-server ./server
-# Run by hand:              docker run -p 2567:2567 -e MONGODB_URI=... build-your-pixel-island-server
+# Build from this folder:  docker build -t horror-one-block-server ./server
+# Run by hand:              docker run -p 2567:2567 -e MONGODB_URI=... horror-one-block-server
 
 FROM node:24-alpine AS build
 WORKDIR /app

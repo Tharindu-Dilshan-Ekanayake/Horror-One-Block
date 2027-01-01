@@ -525,7 +525,7 @@ export const canBoneMeal = (id: number) => {
   return (!!g && (g.kind === 'stage' || g.kind === 'tree')) || id === B.grass_block
 }
 
-export type UseAction = 'till' | 'meal' | 'strip' | 'harvest' | 'toggle' | 'compost' | 'pot' | 'brush'
+export type UseAction = 'till' | 'meal' | 'strip' | 'harvest' | 'toggle' | 'compost' | 'pot' | 'brush' | 'crate' | 'load'
 /**
  * What a right-click on block `id` at (x, y, z) does with the held item, or null. The browser uses it
  * to predict, the world (session.ts) to decide: doors / gates / trapdoors open and close, bone meal
@@ -538,6 +538,9 @@ export const useAction = (id: number, heldId: string | null | undefined, x: numb
   // content phase 12: a brush uncovers what lies in disturbed sand and gravel
   if (heldId === 'brush' && (id === B.disturbed_sand || id === B.disturbed_gravel)) return 'brush'
   if (TOGGLE[id]) return 'toggle'
+  // an airdrop's crate opens, a turret takes the rounds one carries (data/gear.ts)
+  if (id === B.supply_crate) return 'crate'
+  if (id === B.turret) return 'load'
   if (heldId === 'bone_meal' && canBoneMeal(id) && (id !== B.grass_block || get(x, y + 1, z) === B.air)) return 'meal'
   if (HARVEST[id]) return 'harvest'
   if (tool?.type === 'axe' && STRIP[id]) return 'strip'

@@ -17,6 +17,8 @@ const SIDE = 184
  */
 /** lay the HUD out again now (touch / mouse changed) */
 export let fitLayoutNow = () => {}
+/** a screen made later than the rest: fitted to the page too */
+export let watchScreensNow = () => {}
 
 /** Options: GUI Scale (0.6 .. 1.25); a small screen still shrinks the HUD to fit */
 let guiScale = 1
@@ -97,6 +99,7 @@ const fitScreens = () => {
       ro.observe(el)
     })
   }
+  watchScreensNow = watch
   // screens are made when the game starts (some a little later)
   watch()
   setTimeout(watch, 0)

@@ -85,6 +85,8 @@ const groupOf = (d: ItemDef): Tab | null => {
   const id = d.id
   for (const [tab, order] of ORDERED) if (order.has(id)) return tab
   if (KEEP_TOOLS.has(id)) return 'misc'
+  // (the horror's own things do nothing on the islands)
+  if (/^lucky_|^kit_|^turret$|^flare$|^ammo$/.test(id)) return null
   const block = d.block !== undefined ? BLOCK_DATA[d.block] : undefined
   // (a block is always listed: a pumpkin is food and a block)
   if (!block && (id.includes('potion') || d.category === 'tools' || d.category === 'combat' || d.category === 'food')) return null

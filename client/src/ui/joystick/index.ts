@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import Control from '../../control'
 import type { Action } from '../../keybinds'
 import { Mode } from '../../player'
-import { htmlToDom, isMobile } from '../../utils'
+import { htmlToDom, isMobile, screenSize } from '../../utils'
 import UI from './joystick.html?raw'
 
 /** a finger that moved further than this is a drag (look), not a tap (px) */
@@ -51,7 +51,6 @@ export default class Joystick {
   onInventory: (() => void) | null = null
   /** the chat button (multiplayer) */
   onChat: (() => void) | null = null
-  onPause: (() => void) | null = null
 
   private inited = false
   private root!: HTMLElement
@@ -162,9 +161,10 @@ export default class Joystick {
     this.el('tc-stick').classList.toggle('sprint', k.sprint)
   }
 
+  /** half the stick's width, read as a finger comes down on it (not with each move: see screenSize) */
+  private stickR = 60
   private stickMove(px: number, py: number) {
-    const stick = this.el('tc-stick')
-    const r = stick.offsetWidth / 2
+    const r = this.stickR
     let dx = px - this.stickHome.x
     let dy = py - this.stickHome.y
     const d = Math.hypot(dx, dy)
@@ -282,10 +282,6 @@ export default class Joystick {
       this.releaseAll()
       this.onChat?.()
     })
-    this.tapButton('tc-pause', () => {
-      this.releaseAll()
-      this.onPause?.()
-    })
 
     // ---- the thumbstick: it jumps to where the thumb lands in its zone, and goes home on release
     const zone = this.el('tc-zone')
@@ -297,7 +293,7 @@ export default class Joystick {
       zone.setPointerCapture(e.pointerId)
       const stick = this.el('tc-stick')
       const zr = zone.getBoundingClientRect()
-      const r = stick.offsetWidth / 2
+      const r = (this.stickR = stick.offsetWidth / 2)
       // keep the whole stick inside the zone
       const cx = Math.max(zr.left + r, Math.min(zr.right - r, e.clientX))
       const cy = Math.max(zr.top + r, Math.min(zr.bottom - r, e.clientY))
@@ -345,7 +341,7 @@ export default class Joystick {
         if (!f.holding) clearTimeout(f.timer)
       }
       if (!f.look || !f.moved) return
-      const k = (LOOK_PER_SCREEN / Math.max(240, Math.min(innerWidth, innerHeight))) * this.control.control.pointerSpeed
+      const k = (LOOK_PER_SCREEN / Math.max(240, Math.min(screenSize.w, screenSize.h))) * this.control.control.pointerSpeed
       euler.setFromQuaternion(this.control.camera.quaternion)
       euler.y -= dx * k
       euler.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, euler.x - dy * k * (this.control.control.invertY ? -1 : 1)))

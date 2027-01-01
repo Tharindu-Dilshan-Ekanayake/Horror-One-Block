@@ -31,9 +31,11 @@ export default class InventoryScreen {
         <div class="inv-arrow">➡</div>
         <div class="item result" id="craft-result"></div>
       </div>
-      <div class="inv-title">Inventory</div>
+      <div class="inv-title inv-bar"><span>Inventory</span><button type="button" class="inv-btn">Sort</button></div>
       <div class="inv-grid main-grid" id="main-grid"></div>
-      <div class="inv-grid hotbar-grid" id="hotbar-grid"></div>`
+      <div class="inv-grid hotbar-grid" id="hotbar-grid"></div>
+      <div class="inv-menu"></div>
+      <button type="button" class="inv-x" title="Close (E)" aria-label="Close">✕</button>`
     this.book = new RecipeBook(inventory, ops)
     this.root.appendChild(this.book.root)
     // creative worlds: every item, in place of the crafting grid
@@ -43,6 +45,8 @@ export default class InventoryScreen {
       e.preventDefault()
       this.book.toggle()
     })
+    this.root.querySelector('.inv-x')!.addEventListener('click', () => this.close())
+    this.root.querySelector('.inv-btn')!.addEventListener('click', () => this.ops({ op: 'sort', space: 'inv' }))
     document.body.appendChild(this.root)
     this.cursorEl.className = 'item cursor-stack hidden'
     document.body.appendChild(this.cursorEl)
@@ -52,6 +56,7 @@ export default class InventoryScreen {
     this.hotbarGrid = this.root.querySelector('#hotbar-grid') as HTMLElement
     this.result = this.root.querySelector('#craft-result') as HTMLElement
     this.title = this.root.querySelector('#inv-title') as HTMLElement
+    this.menu = this.root.querySelector('.inv-menu') as HTMLElement
 
     this.equipBox = this.root.querySelector('#inv-equip') as HTMLElement
     const armorGrid = this.root.querySelector('#armor-grid') as HTMLElement
@@ -100,10 +105,14 @@ export default class InventoryScreen {
   hotbarGrid: HTMLElement
   result: HTMLElement
   title: HTMLElement
+  /** under the player's own bag (not a crafting table): the way to the options and out (ui/index.ts) */
+  menu: HTMLElement
   size: 2 | 3 = 2
   isOpen = false
   book: RecipeBook
   creative: CreativePane
+  /** the One Block horror: things made with one press, in place of the grid (horror/quick.ts, put here by it) */
+  quick: { root: HTMLElement; info: HTMLElement; show(on: boolean): void; update(): void } | null = null
   private slotEls: HTMLElement[] = []
   private craftEls: HTMLElement[] = []
   private equipEls: HTMLElement[] = []
@@ -131,6 +140,7 @@ export default class InventoryScreen {
     this.craftGrid.classList.toggle('three', size === 3)
     // armour is worn from the player's own inventory screen (not at a crafting table)
     this.equipBox.classList.toggle('hidden', size === 3)
+    this.menu.classList.toggle('hidden', size === 3)
     // the grid is always stored 3x3 row-major; the 2x2 uses its top-left cells
     for (let r = 0; r < size; r++)
       for (let c = 0; c < size; c++) {
@@ -147,7 +157,17 @@ export default class InventoryScreen {
     document.body.classList.toggle('inv-creative', creative)
     if (creative) this.title.textContent = 'Creative Inventory'
     this.creative.show(creative)
-    if (creative) this.book.detach()
+    const quick = size === 2 && !creative ? this.quick : null
+    this.root.classList.toggle('quick', !!quick)
+    if (quick) {
+      const craft = this.root.querySelector('.inv-craft')!
+      if (quick.root.parentNode !== this.root) {
+        craft.append(quick.info)
+        craft.after(quick.root)
+      }
+      quick.show(true)
+    }
+    if (creative || quick) this.book.detach()
     else this.book.attach(size)
     this.render()
   }
@@ -177,6 +197,7 @@ export default class InventoryScreen {
     // crafting grid and cursor go back into the inventory
     this.ops({ op: 'close' })
     this.root.classList.add('hidden')
+    this.quick?.show(false)
     document.body.classList.remove('inv-creative')
     this.book.detach()
     this.cursorEl.classList.add('hidden')
@@ -197,5 +218,6 @@ export default class InventoryScreen {
     renderSlot(this.cursorEl, inv.cursor)
     this.cursorEl.classList.toggle('hidden', !inv.cursor)
     this.book.render()
+    this.quick?.update()
   }
 }

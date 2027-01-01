@@ -5,6 +5,7 @@ import {
   createRouter,
   createEndpoint
 } from 'colyseus'
+import { LobbyRoom } from './rooms/LobbyRoom.ts'
 import { WorldRoom } from './rooms/WorldRoom.ts'
 import { menuEndpoints } from './api/menu.ts'
 import { statsEndpoints } from './api/stats.ts'
@@ -12,6 +13,7 @@ import { onlineEndpoints } from './api/online.ts'
 import { saveEndpoints } from './api/saves.ts'
 import { referEndpoints } from './api/refer.ts'
 import { knobEndpoints, startEvents } from './events.ts'
+import { startVideoRewards, videoEndpoints } from './videoRewards.ts'
 import { installRoomReporter } from './legion-room-reporter.ts'
 import { checkContent, contentSummary } from './sim/checkContent.ts'
 import {
@@ -79,15 +81,18 @@ const webhook = createEndpoint(
 const server = defineServer({
   rooms: {
     // 1 world = 1 room: joinOrCreate({ worldId }) joins that world's live room or opens it
-    world: defineRoom(WorldRoom).filterBy(['worldId'])
+    world: defineRoom(WorldRoom).filterBy(['worldId']),
+    // the One Block horror's lobby: any with a free place, else one more
+    lobby: defineRoom(LobbyRoom)
   },
   // the multiplayer menu (My Worlds, Browse, rename, pin, Join Friend) reads the shared store over HTTP
   // GET /api/stats answers only when STATS_KEY is set (load tests)
   // GET /api/online (and POST /api/online/ping) is how many are playing now, for the title screen
   // /api/me/saves, /api/me/save...: single player worlds kept in the player's account (every device)
   // GET /api/knobs: what Boxity's events set now (single player follows it too)
+  // /api/videos...: items earned by watching videos (One Block Horror)
   // /api/me/refer...: Invite a friend (the account's friend code, a friend's code entered, jade waiting)
-  routes: createRouter({ health, webhook, ...menuEndpoints, ...statsEndpoints, ...onlineEndpoints, ...saveEndpoints, ...knobEndpoints, ...referEndpoints })
+  routes: createRouter({ health, webhook, ...menuEndpoints, ...statsEndpoints, ...onlineEndpoints, ...saveEndpoints, ...knobEndpoints, ...referEndpoints, ...videoEndpoints })
 })
 
 listen(server, port).then(() => {
@@ -97,6 +102,8 @@ listen(server, port).then(() => {
   )
   // Boxity game events: declare the knobs, then follow the live values (nothing without the Boxity env)
   startEvents()
+  // the items players earn with videos: declared to Boxity, its settings followed
+  startVideoRewards()
   // Boxity's Open Rooms list on the game page (no-op outside a Legion deployment)
   installRoomReporter()
 })

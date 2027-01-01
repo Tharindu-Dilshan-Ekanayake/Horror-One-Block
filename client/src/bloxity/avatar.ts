@@ -58,7 +58,7 @@ export const preloadAvatarLoaders = () => void loaders().catch(() => {})
 const textureLoader = new THREE.TextureLoader()
 
 /** an item as held: its mesh (shared geometry and material, from the first-person hand's cache) */
-export type HeldModel = { mesh: THREE.Mesh; flat: boolean; stem?: boolean }
+export type HeldModel = { mesh: THREE.Mesh; flat: boolean; stem?: boolean; gun?: boolean }
 let heldModelOf: ((id: string) => HeldModel | null) | null = null
 /** where other players' held items come from (main: the first-person hand builds and caches them) */
 export const setHeldModels = (fn: (id: string) => HeldModel | null) => {
@@ -554,6 +554,8 @@ export class RemoteAvatar {
   private heldR = ''
   private heldL = ''
   private heldMeshR: THREE.Mesh | null = null
+  /** a gun in the right hand: both arms hold it up */
+  private armed = false
   private heldMeshL: THREE.Mesh | null = null
   private walkPhase = 0
   private walkAmp = 0
@@ -1230,6 +1232,11 @@ export class RemoteAvatar {
         // the shield's face forwards, on the forearm
         mesh.scale.setScalar(HELD_FLAT * 1.1)
         mesh.position.set(right ? 0.25 : -0.25, 0.7, 0.55)
+      } else if (model.gun) {
+        // a gun: its grip in the fist, the barrel forwards (the arm hangs down -y, its front is +z)
+        mesh.scale.setScalar(HELD_BLOCK * 2.3)
+        mesh.rotation.set(Math.PI / 2, Math.PI, 0, 'XYZ')
+        mesh.position.set(0, -0.1, 0.25)
       } else if (!model.flat) {
         // a block in front of the fist
         mesh.scale.setScalar(HELD_BLOCK)
@@ -1249,6 +1256,7 @@ export class RemoteAvatar {
       fist.add(mesh)
     }
     if (right) {
+      this.armed = !!model?.gun
       this.heldMeshR = mesh
       this.heldR = model || !id ? id : ''
     } else {
@@ -1302,7 +1310,12 @@ export class RemoteAvatar {
     let lx = leg * 0.8 + (st.off ? -0.2 : 0)
     let lz = 0
     const shieldLeft = st.off === 'shield'
-    if (st.act & ACT_BOW) {
+    if (this.armed && !(st.act & ACT_EAT)) {
+      rx = -1.42 - pitch
+      lx = -1.3 - pitch
+      rz = 0.1
+      lz = -0.5
+    } else if (st.act & ACT_BOW) {
       rx = lx = -1.45 - pitch
       rz = 0.15
       lz = -0.45
@@ -1328,7 +1341,7 @@ export class RemoteAvatar {
       const len = walk.len > 0 ? walk.len : 1
       this.walkT = (this.walkT + (dt * st.speed) / WALK_SPEED) % len
       this.walkFor += dt
-      this.walker.pose(walk, this.walkT, Math.min(1, this.walkFor / BLEND_IN), true, sw > 0 || (st.act & (ACT_BOW | ACT_EAT | ACT_GUARD)) !== 0)
+      this.walker.pose(walk, this.walkT, Math.min(1, this.walkFor / BLEND_IN), true, sw > 0 || this.armed || (st.act & (ACT_BOW | ACT_EAT | ACT_GUARD)) !== 0)
     }
   }
 
@@ -1411,6 +1424,8 @@ export class RemoteAvatar {
     this.handle?.dispose()
     this.handle = null
     this.clearManual()
+    // (its bones' little texture too: one was left behind with every avatar)
+    this.model?.traverse(o => (o as THREE.SkinnedMesh).isSkinnedMesh && (o as THREE.SkinnedMesh).skeleton?.dispose())
     if (this.model) this.holder.remove(this.model)
     for (const m of this.materials) m.dispose()
     this.materials = []

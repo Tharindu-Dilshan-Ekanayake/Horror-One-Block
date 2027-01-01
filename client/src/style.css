@@ -10,7 +10,7 @@ body {
 }
 
 /*
- * .menu is the pause menu (Esc): Resume, Invite Friends, Options. Its buttons are carved stone with a green glow on hover.
+ * .menu is the pause menu (Esc): Resume, Options. Its buttons are carved stone with a green glow on hover.
  */
 .menu-title {
   margin: -6vh 0 3vh;
@@ -315,6 +315,7 @@ body {
 }
 .item .durability > div {
   height: 100%;
+  transform-origin: 0 50%;
 }
 .item .icon {
   pointer-events: none;
@@ -404,6 +405,7 @@ body {
   margin: 0 0 30px;
   text-shadow: 3px 3px 0 #3f0000;
 }
+.death .kept { display: none; margin: 0 0 14px; color: #fff; font-size: 1.2rem; }
 .death .button:disabled {
   opacity: 0.6;
   cursor: default;
@@ -430,6 +432,26 @@ body {
   font-size: 1rem;
   margin: 4px 0 6px;
 }
+.inv-bar { display: flex; align-items: center; gap: 6px; }
+.inv-bar span { flex: 1; }
+.inv-btn { min-width: 64px; height: 30px; padding: 0 10px; font: inherit; font-size: 0.9rem; color: #2c2c2c; background: #a8a8a8; border: 2px solid; border-color: #fff #555 #555 #fff; cursor: pointer; }
+.inv-btn:hover { background: #d0d0d0; }
+/* the bag's close button for a mouse (touch has its own in the screen's corner: #tc-inv) */
+.inv-x { position: absolute; top: 8px; right: 10px; width: 32px; height: 32px; padding: 0; font: inherit; font-size: 1.05rem; line-height: 1; color: #fff; background: #c0392b; border: 2px solid; border-color: #f0958a #6d1a12 #6d1a12 #f0958a; cursor: pointer; }
+.inv-x:hover { background: #df4a3a; }
+body.mobile .inv-x { display: none; }
+body.mobile .inv-btn { min-width: 84px; height: 50px; font-size: 1.1rem; }
+body.mobile.portrait .inv-btn { min-width: 110px; height: 72px; font-size: 1.3rem; }
+/* under the bag: free items, options, leave */
+.inv-menu { display: flex; gap: 6px; margin-top: 10px; }
+.inv-menu.hidden, .inv-menu .hidden { display: none; }
+.inv-menu button { flex: 1; height: 44px; padding: 0 6px; font: inherit; font-size: 1rem; color: #2c2c2c; background: #a8a8a8; border: 2px solid; border-color: #fff #555 #555 #fff; cursor: pointer; }
+.inv-menu button:hover { background: #d0d0d0; }
+.inv-menu .free { background: #ffd23f; border-color: #fff2b0 #8a6a00 #8a6a00 #fff2b0; }
+.inv-menu .free:hover { background: #ffe07a; }
+.inv-menu .out { color: #fff; background: #c0392b; border-color: #ff9c8f #6e1a10 #6e1a10 #ff9c8f; }
+.inv-menu .out:hover { background: #df4a3a; }
+body.mobile.portrait .inv-menu button { height: 80px; font-size: 1.4rem; }
 .inv-grid {
   display: grid;
   gap: 2px;
@@ -1121,7 +1143,6 @@ body:has(> .worlds-screen:not(.hidden), > .menu:not(.hidden)) .touch-ui {
   z-index: 6;
 }
 .touch-ui.inv-open > :not(.tc-top),
-.touch-ui.inv-open #tc-pause,
 .touch-ui.inv-open #tc-inv .ic-bag,
 #tc-inv .ic-close {
   display: none;
@@ -1364,6 +1385,8 @@ body.mobile:not(.portrait) .tc-zone {
   border: 0;
   width: var(--slot);
   height: var(--slot);
+  /* (a number that changes in a slot is laid out in the slot, not with the whole page) */
+  contain: layout size;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1973,7 +1996,6 @@ body.inv-creative .bag { visibility: hidden; }
 body.oneblock .effects-list { top: calc(64px + var(--safe-t)); right: auto; left: calc(8px + var(--safe-l)); }
 body.oneblock:has(> .fps:not(.hidden)) .effects-list { top: calc(100px + var(--safe-t)); }
 
-body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) + 176px + 10px); }
 
 /* Multiplayer on a phone held sideways: slimmer buttons and lines, so the list shows whole worlds (at 740 x 360
    it had room for less than one row) */
@@ -2025,6 +2047,17 @@ body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) +
   --p: 4%;
 }
 .enter-screen.gone { opacity: 0; pointer-events: none; }
+/* one of each kind of moving layer the play has, so the browser has its shaders before the first fight (enterScreen.ts):
+   a bar in its box, the grab button's pull, the note, the damage number. In their own size and make (the number starts
+   between two pixels and changes with the percent): another one is another shader. Too faint to see */
+.es-warm i { position: absolute; left: 20px; bottom: 20px; width: 150px; height: 12px; font-style: normal; background: #123; opacity: 0.03; }
+.es-warm b { display: block; height: 100%; background: #ffd23f; opacity: 0.5; transform-origin: 0 50%; animation: es-stretch 0.3s linear infinite; }
+.es-warm i:nth-child(2) { bottom: 40px; height: 88px; background: linear-gradient(#123, #234); animation: es-slide 0.3s linear infinite alternate; }
+.es-warm i:nth-child(3) { left: auto; right: 14px; top: 34%; bottom: auto; width: 250px; height: 64px; background: linear-gradient(#123, transparent); contain: layout paint; animation: es-away 0.3s linear infinite alternate; }
+.es-warm i:nth-child(4) { left: calc(50% + 22px); top: calc(50% - 26px); bottom: auto; width: 90px; height: 1.6em; font-size: 1.25rem; background: none; text-shadow: 1px 1px 0 #000, 0 0 3px #000; contain: strict; will-change: transform, opacity; animation: es-away 0.3s linear infinite alternate; }
+@keyframes es-stretch { from { transform: scaleX(0); } to { transform: scaleX(0.43); } }
+@keyframes es-slide { to { transform: translateX(1.7px); } }
+@keyframes es-away { from { opacity: 0.03; transform: translate(3.3px, 0); } to { opacity: 0.01; transform: translate(9px, -31px); } }
 /* another map's name (single player), in place of the game's */
 .enter-screen.named .logo { visibility: hidden; }
 .enter-screen .es-title {
@@ -2164,22 +2197,6 @@ body.mobile.portrait .ground-status { left: 0; transform: none; }
   clip-path: polygon(50% 0, 64% 34%, 100% 38%, 73% 62%, 81% 98%, 50% 79%, 19% 98%, 27% 62%, 0 38%, 36% 34%);
 }
 body.mobile .ground-btn { font-size: 0.8rem; padding: 4px 8px 3px; }
-.ground-invite {
-  background: linear-gradient(#4b93dc, #2d64aa);
-  border-color: #92c5f7 #1b3f6e #1b3f6e #92c5f7;
-  text-shadow: 1px 1px 0 #16365c;
-}
-/* a person with a plus */
-.ground-invite-icon {
-  width: 14px;
-  height: 12px;
-  background:
-    radial-gradient(circle at 5px 3.5px, #fff 3px, transparent 3.5px),
-    radial-gradient(ellipse at 5px 13px, #fff 5px, transparent 5.5px),
-    linear-gradient(#fff, #fff) 10px 5px / 4px 1.5px no-repeat,
-    linear-gradient(#fff, #fff) 11.25px 3.75px / 1.5px 4px no-repeat;
-}
-
 /* Visit: the players here (ui/friends VisitPanel); Boat */
 .ground-visit {
   background: linear-gradient(#a267d6, #6d3b9e);
@@ -2222,7 +2239,6 @@ body.mobile .ground-btn { font-size: 0.8rem; padding: 4px 8px 3px; }
 /* a phone held upright: four buttons side by side fit 360 px (Invite: its picture only) */
 body.mobile.portrait .ground-bar { gap: 6px; }
 body.mobile.portrait .ground-btn { white-space: nowrap; }
-body.mobile.portrait .ground-invite span { display: none; }
 .visit-rank { flex: 0 0 18px; text-align: center; color: #9a9a9a; }
 .visit-rank.first { color: #ffd84a; }
 .visit-played { font-size: 0.8rem; color: #ffe08a; }
@@ -2236,22 +2252,10 @@ body.mobile .friends-box .button.visit-go { min-width: 76px; min-height: 44px; }
 .friends-box .button { width: 100%; margin: 0; box-sizing: border-box; }
 .friends-note { font-size: 0.85rem; color: #b0b0b0; }
 .friends-or { margin-top: 6px; font-size: 0.85rem; color: #d0d0d0; }
-.friends-error { min-height: 1.1em; font-size: 0.85rem; color: #ff9c9c; }
-.friends-error.ok { color: #a8f08c; }
-.friends-link {
-  padding: 8px 10px;
-  font-size: 0.95rem;
-  color: #fff6a8;
-  background: rgba(0, 0, 0, 0.35);
-  overflow-wrap: anywhere;
-  user-select: all;
-  -webkit-user-select: all;
-}
-.menu #invite-friends { width: min(360px, 88vw); }
 /* sent away from a room (idle, another tab): why, and Play */
 .away-box { display: flex; flex-direction: column; gap: 14px; }
 .away-box .button { width: 100%; margin: 0; min-height: 48px; }
-/* Invite: the Boxity friends list (ui/friends InvitePanel) */
+/* Visit: the list of the players here (ui/friends) */
 .friends-box { max-height: calc(100% - 24px); overflow-y: auto; }
 .friends-list { display: flex; flex-direction: column; gap: 6px; max-height: min(34vh, 280px); overflow-y: auto; text-align: left; }
 .friends-list,
@@ -2263,9 +2267,5 @@ body.mobile .friends-box .button.visit-go { min-width: 76px; min-height: 44px; }
 .friend-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .friend-status { font-size: 0.75rem; color: #9a9a9a; }
 .friend-status::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: #777; vertical-align: 1px; }
-.friend-here .friend-status, .friend-on .friend-status { color: #a8f08c; }
-.friend-here .friend-status::before, .friend-on .friend-status::before { background: #5fd23f; }
-.friend-busy .friend-status { color: #f0d68c; }
-.friend-busy .friend-status::before, .friend-away .friend-status::before { background: #e0b53a; }
 .friends-box .button.friend-invite { width: auto; flex: 0 0 auto; padding: 4px 14px; font-size: 0.95rem; }
 .friends-box .button.friend-invite:disabled { filter: saturate(0.4) brightness(0.8); cursor: default; }

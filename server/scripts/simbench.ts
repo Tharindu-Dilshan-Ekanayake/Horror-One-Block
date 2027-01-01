@@ -5,6 +5,7 @@
  */
 import Inventory from '../src/sim/inventory.ts'
 import { GameSession } from '../src/sim/session.ts'
+import { ISLE_SLOTS } from '../src/sim/oneblock.ts'
 import { VoxelWorld } from '../src/sim/voxel.ts'
 import { B, TOGGLE } from '../src/sim/blocks.ts'
 import type { SimPlayer } from '../src/sim/mobs.ts'
@@ -137,14 +138,14 @@ const put = (s: GameSession, x: number, y: number, z: number, id: number) => (s 
   measure('200 torch clocks', s, [p], 20)
 }
 
-// 7. One Block: 25 players, each on their own lived-in island (a 7 x 7 platform, its 12 animals kept),
+// 7. One Block Horror: a full room (ISLE_SLOTS players), each on their own block's 7 x 7 platform with 12 animals kept,
 // each breaking their block about 3 times a second (the server's break messages, timed too); every
-// island reaches Underground in the run (25 waves at once), at night
+// island comes to the next phase in the run, at night (the monsters come: sim/horror.ts)
 {
   const { w, s } = world(0.42, GEN_VOID)
   const invs = new Map<string, Inventory>()
   const ps: SimPlayer[] = []
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < ISLE_SLOTS; i++) {
     const { isle } = s.ensureIsland(`k${i}`)!
     for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) if (dx || dz) put(s, isle.x + dx, isle.y, isle.z + dz, B.stone)
     for (let k = 0; k < 12; k++) s.sim.spawnMob([3, 4, 5, 6][k % 4] as never, isle.x - 2.5 + (k % 4) * 1.6, isle.y + 1, isle.z - 2.5 + Math.floor(k / 4) * 2.4).keep = true
@@ -156,7 +157,7 @@ const put = (s: GameSession, x: number, y: number, z: number, id: number) => (s 
   s.time = 1200 * 2 + 700
   let breaks = 0
   let worst = 0
-  measure('One Block: 25 islands, 3 breaks/s each, waves', s, ps, 20, i => {
+  measure(`One Block: ${ISLE_SLOTS} islands, 3 breaks/s each, night`, s, ps, 20, i => {
     if (i % 7) return
     const t0 = performance.now()
     for (const p of ps) {
@@ -165,7 +166,7 @@ const put = (s: GameSession, x: number, y: number, z: number, id: number) => (s 
       breaks++
     }
     worst = Math.max(worst, performance.now() - t0)
-  }, () => `${breaks} breaks, worst 25 in ${worst.toFixed(1)} ms, stage ${s.oneBlock!.islands.get('k0')!.stage}`)
+  }, () => `${breaks} breaks, worst round of breaks ${worst.toFixed(1)} ms, stage ${s.oneBlock!.islands.get('k0')!.stage}`)
   void w
 }
 

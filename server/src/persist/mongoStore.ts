@@ -34,6 +34,7 @@ import {
   type WorldSummary
 } from './types.ts'
 import { worldDifficultyOf, worldModeOf } from './types.ts'
+import { cleanCounts, type VideoProgress } from '../sim/content/data/videos.ts'
 
 /** gx (chunks, chests, worlds): only a guest's island (rooms/islands.ts) has it, when it may go */
 type ChunkDoc = { _id: string; w: string; x: number; z: number; e: Binary; gx?: Date }
@@ -97,7 +98,8 @@ const binaryOf = (u: Uint8Array) => new Binary(Buffer.from(u.buffer, u.byteOffse
 const dataAtOf = (d: Pick<SaveDoc, 'deleted' | 'dataAt' | 'updatedAt'>) => (d.deleted ? d.updatedAt : (d.dataAt ?? d.updatedAt))
 const saveItemOf = (d: SaveDoc): AccountSaveItem => ({ id: d.i, meta: d.meta, updatedAt: d.updatedAt, dataAt: dataAtOf(d), size: d.size, ...(d.deleted ? { deleted: true } : {}) })
 /** fc: friend code; fby: the account whose code this one entered; ffr: friends who entered fc; fow / fpd: jade owed / handed out */
-type AccountDoc = { _id: string; gx?: Date; fc?: string; fby?: string; ffr?: number; fow?: number; fpd?: number }
+/** vs: videos watched towards each item, vo: items earned and not handed out yet, vw: the last video earned one */
+type AccountDoc = { _id: string; vs?: Record<string, number>; vo?: Record<string, number>; vw?: boolean; gx?: Date; fc?: string; fby?: string; ffr?: number; fow?: number; fpd?: number }
 const DUPLICATE = 11000
 const isDuplicate = (e: unknown) => (e as { code?: number })?.code === DUPLICATE
 type QueueDoc = { _id: string; w: string; k: string; member: boolean; since: number; seen: number; offerUntil: number }
@@ -521,6 +523,48 @@ export class MongoStore implements Store {
       { returnDocument: 'before', projection: { fow: 1, fpd: 1 } }
     )
     return before ? Math.max(0, (before.fow ?? 0) - (before.fpd ?? 0)) : 0
+  }
+
+  async videoState(key: string): Promise<VideoProgress> {
+    const d = await this.accounts.findOne({ _id: key }, { projection: { vs: 1, vo: 1 } })
+    return { seen: cleanCounts(d?.vs), owed: cleanCounts(d?.vo) }
+  }
+
+  async videoAdd(key: string, id: string, videos: number) {
+    const now = (field: string) => ({ $ifNull: [`$${field}.${id}`, 0] })
+    const won = { $gte: [{ $add: [now('vs'), 1] }, videos] }
+    for (let i = 0; ; i++) {
+      try {
+        // (one $set sees the values before it: the count and the item change together)
+        const d = await this.accounts.findOneAndUpdate(
+          { _id: key },
+          [{ $set: { [`vs.${id}`]: { $cond: [won, 0, { $add: [now('vs'), 1] }] }, [`vo.${id}`]: { $add: [now('vo'), { $cond: [won, 1, 0] }] }, vw: won, ...keepFor(key) } }],
+          { upsert: true, returnDocument: 'after', projection: { vs: 1, vo: 1, vw: 1 } }
+        )
+        return { seen: cleanCounts(d?.vs), owed: cleanCounts(d?.vo), won: d?.vw === true }
+      } catch (e) {
+        // (two first videos at once: the other made the record)
+        if (i || !isDuplicate(e)) throw e
+      }
+    }
+  }
+
+  async videoTake(key: string) {
+    const before = await this.accounts.findOneAndUpdate({ _id: key, vo: { $exists: true } }, { $unset: { vo: '' } }, { returnDocument: 'before', projection: { vo: 1 } })
+    return cleanCounts(before?.vo)
+  }
+
+  async videoOwe(key: string, owed: Record<string, number>) {
+    const inc = Object.fromEntries(Object.entries(cleanCounts(owed)).map(([id, n]) => [`vo.${id}`, n]))
+    if (Object.keys(inc).length) await this.accounts.updateOne({ _id: key }, { $inc: inc }, { upsert: true })
+  }
+
+  async videoMove(from: string, to: string) {
+    const before = await this.accounts.findOneAndUpdate({ _id: from, $or: [{ vs: { $exists: true } }, { vo: { $exists: true } }] }, { $unset: { vs: '', vo: '' } }, { returnDocument: 'before', projection: { vs: 1, vo: 1 } })
+    if (!before) return
+    const inc: Record<string, number> = {}
+    for (const f of ['vs', 'vo'] as const) for (const [id, n] of Object.entries(cleanCounts(before[f]))) inc[`${f}.${id}`] = n
+    if (Object.keys(inc).length) await this.accounts.updateOne({ _id: to }, { $inc: inc }, { upsert: true })
   }
 
   async queueCounts(worldIds: string[], now: number) {

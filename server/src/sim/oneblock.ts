@@ -1,21 +1,20 @@
 /**
- * One Block mode: a void world (worldgen GEN_VOID) where each player has an island that starts as a
- * single block on a small wooden platform. Broken, the block comes straight back as something else: what, depends on the island's
+ * One Block horror: a void world (worldgen GEN_VOID) where each player starts on one single block, with
+ * the night on its way. Broken, the block comes straight back as something else: what, depends on its
  * phase (content/data/oneblock.ts), which moves on by blocks broken. Now and then the block is a chest
  * (that phase's loot), now and then a creature comes with it; each phase finished leaves a reward
- * chest beside the block (the loot of the phase to come) and the next begins with a wave of its
+ * chest beside the block (the loot of the phase to come) and most begin with a wave of their
  * monsters. After the last phase the Void Wyrm comes to circle the island; once it falls the phases
- * begin again (a new cycle, bigger waves). This module keeps the islands and rolls
+ * begin again (a new cycle, bigger waves). This module keeps the blocks and rolls
  * what comes next; GameSession puts it into the world (blocks, chests, creatures, waves).
  *
- * Single player has one island (owner ''); in multiplayer every player gets their own, ISLE_GAP
- * blocks apart on a square spiral round (0, 0), by their player key. A player may join a friend's
- * island (its team: up to TEAM_MAX besides the owner) and play there instead; only an island's own
- * players may build, break or open anything on its ground (ISLE_ZONE round its block): visitors look.
+ * Single player has one block (owner ''); in multiplayer every player gets their own, by their player
+ * key, ISLE_GAP blocks from the first one (five of them: slotCell). They build one island together:
+ * everyone may build, break and open anything, and help each other (sim/horror.ts: what the night brings).
  *
  * Also here: a chest from the block is common, rare or epic (CHEST_ROLLS); the creature that comes
  * with a block is rolled a block ahead, so a monster's coming shows on the block before (IsleRoll.warn);
- * each phase begins with its own first block; and an island may go back to any phase it has reached
+ * each phase begins with its own first block; and a block may go back to any phase it has reached
  * this cycle (travel: its rewards come once, the furthest phase's progress is kept).
  */
 import { BLOCK_DEFS, B } from './blocks.ts'
@@ -26,23 +25,18 @@ import { ONEBLOCK_CHEST_ODDS, ONEBLOCK_PHASES, ONEBLOCK_WYRM_STAGE, type OneBloc
 import { LOOT_REGISTRY } from './content/index.ts'
 import { ISLE_TRADES } from './content/data/townsfolk.ts'
 
-/** blocks between two islands (far past every view distance) */
-export const ISLE_GAP = 256
+/** blocks from the first player's block to each of the others' */
+export const ISLE_GAP = 5
 /** an island block's height */
 export const ISLE_Y = VOID_ISLE_Y
-/**
- * a new island's wooden platform: oak planks a level under the block, this far round it (5 x 5), the
- * block on its middle one: room to stand beside the block and to start building
- */
-export const PLATFORM_RADIUS = 2
 /** the stage index of the Void Wyrm (after the last phase) */
 export const WYRM_STAGE = ONEBLOCK_PHASES.length
 /** a chest never comes within this many blocks of the last one */
 const CHEST_GAP = 5
 /** a share of a phase's weights under this is a rare block (a "lucky" sparkle) */
 const RARE_SHARE = 0.025
-/** an island's ground: this far round its block (each way) only its own players build, break or open things */
-export const ISLE_ZONE = 96
+/** the ground round a block that counts as its island (each way): the animals kept there, its news */
+export const ISLE_ZONE = 22
 /** players on an island's team besides its owner (four in all) */
 export const TEAM_MAX = 3
 /** a chest from the block by rarity (0 common, 1 rare, 2 epic): rolls of its phase's loot, and the table on top */
@@ -63,14 +57,8 @@ for (const [r, dy] of [[1, 0], [1, 1], [2, 0], [2, 1], [3, 0], [3, 1], [1, -1], 
   REWARD_CELLS.push(group)
 }
 
-/** island slots: rings round (0, 0), ring by ring (1089 of them) */
-const SLOTS: [number, number][] = []
-for (let r = 0; r <= 16; r++) {
-  const ring: [number, number][] = []
-  for (let gx = -r; gx <= r; gx++) for (let gz = -r; gz <= r; gz++) if (Math.max(Math.abs(gx), Math.abs(gz)) === r) ring.push([gx, gz])
-  ring.sort((a, b) => Math.atan2(a[1], a[0]) - Math.atan2(b[1], b[0]))
-  SLOTS.push(...ring)
-}
+/** island slots: the first block in the middle, the others round it */
+const SLOTS: [number, number][] = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]
 export const ISLE_SLOTS = SLOTS.length
 
 /** where slot n's block is */
@@ -80,18 +68,8 @@ export const slotCell = (n: number): [number, number, number] => {
   return [(gx * ISLE_GAP) | 0, ISLE_Y, (gz * ISLE_GAP) | 0]
 }
 
-/** the block (x, z) of the island slot whose ground (x, z) is on, whoever lives there (undefined: no island's ground; `out`: a pair to fill, for per-frame use) */
-export const zoneCenter = (x: number, z: number, out: [number, number] = [0, 0]): [number, number] | undefined => {
-  const cx = Math.round(x / ISLE_GAP) * ISLE_GAP
-  const cz = Math.round(z / ISLE_GAP) * ISLE_GAP
-  if (Math.abs(x - cx) > ISLE_ZONE || Math.abs(z - cz) > ISLE_ZONE) return undefined
-  out[0] = cx | 0
-  out[1] = cz | 0
-  return out
-}
-
-/** could (x, y, z) be an island's block (a browser's guess: it then waits for the world to say what comes) */
-export const isIsleCell = (x: number, y: number, z: number) => y === ISLE_Y && x % ISLE_GAP === 0 && z % ISLE_GAP === 0
+/** could (x, y, z) be a player's block (a browser's guess: it then waits for the world to say what comes) */
+export const isIsleCell = (x: number, y: number, z: number) => y === ISLE_Y && ((z === 0 && (x === 0 || x === ISLE_GAP || x === -ISLE_GAP)) || (x === 0 && (z === ISLE_GAP || z === -ISLE_GAP)))
 
 /** block name -> id (coloured blocks are not in B) */
 const BLOCK_ID = new Map<string, number>()
@@ -110,7 +88,7 @@ type Phase = {
 const mobId = (name: string) => (MobType as Record<string, MobTypeId>)[name]
 const PHASES: Phase[] = ONEBLOCK_PHASES.map(data => {
   const total = data.blocks.reduce((s, [, w]) => s + w, 0)
-  const blocks = data.blocks.filter(([n]) => BLOCK_ID.has(n)).map(([n, w]) => ({ id: BLOCK_ID.get(n)!, w, rare: w / total < RARE_SHARE }))
+  const blocks = data.blocks.filter(([n]) => BLOCK_ID.has(n)).map(([n, w]) => ({ id: BLOCK_ID.get(n)!, w, rare: w / total < RARE_SHARE || n === 'lucky_block' }))
   const mobs = (data.mobs ?? []).filter(([n]) => mobId(n) !== undefined).map(([n, w]) => ({ type: mobId(n), w }))
   return {
     data,
@@ -228,7 +206,7 @@ export type IsleNews =
  * first 5 x 5 platform: 6), so a small island is never packed; ISLE_MONSTERS of its own monsters at most.
  * An animal with no room is told of ('crowded') at most every ISLE_CROWDED_EVERY seconds.
  */
-export const ISLE_ANIMALS = 12
+export const ISLE_ANIMALS = 14
 export const ISLE_ROOM_PER = 4
 export const ISLE_ROOM_RADIUS = 8
 export const ISLE_MONSTERS = 8
@@ -238,7 +216,7 @@ export const ISLE_CROWDED_EVERY = 180
  * Feeding, breeding and taming go by the island's own count, not the world's (keptAnimals: a sky of
  * islands would fill that at once, and then nobody's animals could have young).
  */
-export const ISLE_KEEP = 16
+export const ISLE_KEEP = 26
 /** feeding or taming found the island full (ISLE_KEEP): the panel says so ('full'), at most this often (s) */
 export const ISLE_FULL_EVERY = 30
 
@@ -400,10 +378,6 @@ export class OneBlock {
 
   /** the block a new island starts with */
   static readonly FIRST_BLOCK = B.grass_block
-  /** what its platform is made of */
-  static readonly PLATFORM_BLOCK = B.oak_planks
-  /** what a new island's player starts with, in hand: the first blocks (and the stone after) come up quicker */
-  static readonly STARTER_TOOL = 'wooden_pickaxe'
 
   /**
    * the island's block was broken: count it, move the phase on, and say what comes now. `peaceful`:
@@ -444,6 +418,7 @@ export class OneBlock {
         out.chest = p.data.chest
         isle.sinceChest = 0
       } else out.block = BLOCK_ID.get(name) ?? B.grass_block
+      out.rare = name === 'lucky_block'
     } else if (p.data.chestChance > 0 && isle.sinceChest >= CHEST_GAP && this.random() < p.data.chestChance) {
       out.block = B.chest_n
       out.chest = p.data.chest
@@ -513,12 +488,17 @@ export class OneBlock {
     return isle.owner === key || isle.team.includes(key)
   }
 
-  /** the island whose ground (x, z) is on (within ISLE_ZONE of its block each way), if any */
+  /** the island (x, z) is on: the block nearest to it, within ISLE_ZONE each way (undefined: out in the dark) */
   zoneAt(x: number, z: number) {
-    const cx = Math.round(x / ISLE_GAP) * ISLE_GAP
-    const cz = Math.round(z / ISLE_GAP) * ISLE_GAP
-    if (Math.abs(x - cx) > ISLE_ZONE || Math.abs(z - cz) > ISLE_ZONE) return undefined
-    return this.cells.get(`${cx | 0},${ISLE_Y},${cz | 0}`)
+    let best: Island | undefined
+    let bestD = Infinity
+    for (const i of this.islands.values()) {
+      const d = Math.max(Math.abs(x - i.x), Math.abs(z - i.z))
+      if (d > ISLE_ZONE || d >= bestD) continue
+      bestD = d
+      best = i
+    }
+    return best
   }
 
   /** a player joins an island's team (off any other team first). False: it is theirs already, or full */

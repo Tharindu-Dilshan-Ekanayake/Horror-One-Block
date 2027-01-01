@@ -12,7 +12,7 @@ import { GameSession } from '../sim/session.ts'
 import { GEN_ISLES, GEN_LATEST, GEN_VOID, findWorldSpawn, generateChunk, isIslesGen, spawnSpot } from '../sim/worldgen.ts'
 import { EVENT_SPAWN, LAYOUT_SPAN, NO_PLOT, PLOTS, ROOM_SEATS, STARTER_HOTBAR, plotSpawn, type VisitRow } from '../sim/plots.ts'
 import { AHEAD_MAX, AHEAD_PER_MESSAGE, readAhead } from '../sim/ahead.ts'
-import Inventory, { HOTBAR_SIZE, applyInvOp, type InvOp, type ItemStack } from '../sim/inventory.ts'
+import Inventory, { HOTBAR_SIZE, applyInvOp, changesChest, type InvOp, type ItemStack } from '../sim/inventory.ts'
 import { ACT_MASK, CHUNK, EYE_HEIGHT, HEIGHT } from '../sim/constants.ts'
 import { MobType, mobFlags, mobVariant, type SimPlayer } from '../sim/mobs.ts'
 import { BOAT_SEAT } from '../sim/boats.ts'
@@ -30,7 +30,7 @@ import { roomStats, statsEnabled, type RoomStats } from '../api/stats.ts'
 import { ChatLimiter, cleanChat, type ChatLine } from '../sim/chat.ts'
 import { packSign } from '../sim/signs.ts'
 import { HOME, Islands, atPlace, type Opened } from './islands.ts'
-import { TEAM_MAX, islandView, type IslandView, type IsleList } from '../sim/oneblock.ts'
+import { ISLE_SLOTS, TEAM_MAX, islandView, type IslandView, type IsleList } from '../sim/oneblock.ts'
 import { knobValues, knobsMessage, onKnobsChange } from '../events.ts'
 
 /** tick times kept for load tests (GET /api/stats): the last TICK_RING ticks */
@@ -133,6 +133,8 @@ export type JoinOptions = {
   privateWorld?: boolean
   /** a new world's game mode (with createWorld): 'creative', 'oneblock', else survival */
   mode?: string
+  /** a new One Block world is a party of this many: it waits for them before the first day begins */
+  party?: number
   /** a new Survival world's difficulty (with createWorld): 'peaceful', else normal; never changed later */
   difficulty?: string
   /** secret part of the creator's invite code ("W05-7KQ" -> "7KQ"); a wrong one is refused, a right one makes a member */
@@ -158,6 +160,8 @@ type PlayerData = {
   /** the chest this player has open ("x,y,z"), null when none */
   openChest: string | null
   /** Invite a friend: jade being handed out (one at a time), and when it was last asked for */
+  /** what they earned with videos is on its way into their bag */
+  videoBusy?: boolean
   referBusy?: boolean
   referAt?: number
   /** the head block of their bed (respawn point), null = world spawn */
@@ -303,7 +307,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private isles: Islands | null = null
   /** the players this world seats: an island each, or MAX_ONLINE in an older game's */
   private get seatCap() {
-    return this.islesWorld ? ROOM_SEATS : MAX_ONLINE
+    return this.islesWorld ? ROOM_SEATS : this.oneBlockWorld ? ISLE_SLOTS : MAX_ONLINE
   }
   /** a One Block world (a void, every player on an island of their own: sim/oneblock.ts) */
   private get oneBlockWorld() {
@@ -313,21 +317,25 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private isleOwner(sessionId: string) {
     return this.players.get(sessionId)?.key ?? `guest:${sessionId}`
   }
-  /** One Block: visitors on another island's ground (by session): ghosts, kept out of everyone else's view */
-  private ghosts = new Set<string>()
-  /** a player's ghost state follows where they stand (called as they move): hidden from the others at once, shown again when they are home */
-  private updateGhost(id: string, p: { x: number; z: number }) {
+  /** One Block: a party that waits for its players (the first day has not begun), or null */
+  private party: { size: number; started: boolean } | null = null
+  /** everyone hears who is in, and whether it has begun; a full party begins */
+  private sendParty(client?: Client) {
     if (!this.oneBlockWorld) return
-    const now = this.session.isleVisiting(p.x, p.z, this.isleOwner(id))
-    if (now === this.ghosts.has(id)) return
-    if (!now) {
-      this.ghosts.delete(id)
-      this.reveal(this.state.players.get(id)!, p.x, p.z, PLAYER_VIEW)
-      return
+    const party = this.party
+    if (party && !party.started && this.clients.length >= party.size) party.started = true
+    const names = this.clients.map(c => this.nameOf(c.sessionId))
+    const m = { size: party?.size ?? this.seatCap, started: !party || party.started, host: this.clients[0]?.sessionId ?? '', names }
+    if (client) client.send('party', m)
+    else this.broadcast('party', m)
+    // whose block is where (the names over them)
+    const blocks: { x: number; y: number; z: number; name: string; id: string }[] = []
+    for (const c of this.clients) {
+      const isle = this.session.isleHomeOf(this.isleOwner(c.sessionId))
+      if (isle) blocks.push({ x: isle.x, y: isle.y, z: isle.z, name: this.nameOf(c.sessionId), id: c.sessionId })
     }
-    this.ghosts.add(id)
-    const me = this.state.players.get(id)
-    if (me) for (const c of this.clients) if (c.sessionId !== id) c.view?.remove(me as never)
+    if (client) client.send('blocks', blocks)
+    else this.broadcast('blocks', blocks)
   }
   /** One Block: when each player last asked for Repair / a fetch back (a few a second at most) */
   private isleAt = new Map<string, number>()
@@ -349,8 +357,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private isleBackHome(client: Client, text: string) {
     const key = this.isleOwner(client.sessionId)
     const pd = this.players.get(client.sessionId)
-    // (one made now comes with its wooden pickaxe)
-    if (this.session.ensureIsland(key, pd?.inv)?.made && pd) pd.invDirty = pd.saveDirty = true
+    this.session.ensureIsland(key)
     client.send('isle', { v: this.isleViewFor(client.sessionId), n: 'team' })
     const spot = this.session.isleSpot(key)
     if (spot) client.send('isle_go', spot)
@@ -488,6 +495,14 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     this.flushInventory(client, pd)
   }
 
+  /** a round left the gun, as the browser already has it: the number alone, not the whole bag ten times a second */
+  private ackShot(client: Client, pd: PlayerData, seq: unknown) {
+    if (Number.isInteger(seq) && (seq as number) > pd.seq) pd.seq = seq as number
+    pd.saveDirty = true
+    // (the bag changed otherwise too: it goes out with the next tick, this shot in it)
+    if (!pd.invDirty) client.send('inv_ok', { seq: pd.seq })
+  }
+
   private flushInventory(client: Client, pd: PlayerData) {
     if (!pd.invDirty) return
     pd.invDirty = false
@@ -609,6 +624,18 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       this.broadcast('chat', { from: client.sessionId, name: p.displayName || p.username || 'Player', text } satisfies ChatLine)
     },
 
+    // One Block: whoever made the party begins without the rest (they can still come in later)
+    party_start: (client: Client) => {
+      if (!this.party || this.party.started || this.clients[0]?.sessionId !== client.sessionId) return
+      this.party.started = true
+      this.active(client)
+      this.sendParty()
+    },
+    // the horror: the modifier a player would like (0..2)
+    mod: (client: Client, msg: { i?: unknown }) => {
+      this.active(client)
+      this.session.horror?.vote(client.sessionId, msg?.i)
+    },
     // One Block: the panel's Repair (the island's block back if it is gone)
     isle_repair: (client: Client) => {
       if (this.isleAsk(client)) this.session.repairIsland(this.isleOwner(client.sessionId))
@@ -709,7 +736,6 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       p.y = msg.y
       p.z = msg.z
       p.ry = msg.ry
-      this.updateGhost(client.sessionId, p)
       if (isNum(msg.rx)) p.rx = Math.max(-1.6, Math.min(1.6, msg.rx))
       if (isNum(msg.f)) p.act = msg.f & ACT_MASK
       if (isNum(msg.sw)) p.swing = msg.sw & 255
@@ -752,12 +778,19 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       client.send('knobs', knobsMessage())
       // the sky, where a night slept through moved it (nothing for the plain clock); day and night run on their own
       if (!skyPlain(this.session.sky)) client.send('sky', this.session.sky)
+      if (this.session.horror) {
+        const sp = this.simPlayer(client)
+        if (sp && this.session.begin(sp, pd.inv)) pd.saveDirty = this.worldDirty = true
+        client.send('gear', this.session.horror.gear.view())
+        client.send('mods', this.session.horror.modView)
+      }
       if (pd.isleLost) {
         pd.isleLost = false
         client.send('chat', { from: '', name: '', text: 'Your island could not be loaded just now, so what you build this time is not kept. Come back in a few minutes.' } satisfies ChatLine)
       }
       pd.invDirty = true
       this.flushInventory(client, pd)
+      this.sendParty(client)
       // jade from Invite a friend waiting for this account
       this.giveFriendJade(client, pd)
     },
@@ -830,6 +863,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         anvilNear: msg.op.op === 'anvil' && !!this.session.stationAt(p, msg.op.at, 'anvil'),
         onAnvil: () => this.session.useAnvil((msg.op as { at?: unknown }).at),
         grindstoneNear: msg.op.op === 'grind' && !!this.session.stationAt(p, msg.op.at, 'grindstone'),
+        easy: !!this.session.horror,
         smithingNear: msg.op.op === 'smith' && !!this.session.stationAt(p, msg.op.at, 'smithing'),
         onGrind: xp => this.session.grindXp((msg.op as { at?: unknown }).at, xp),
         spill: stacks => this.session.spill(p, stacks),
@@ -838,7 +872,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       })
       if (msg.op.op === 'close') pd.openChest = null
       // back into the chest(s); other players looking in see it (this one gets it with the ack)
-      if (applied && view && (msg.op.op === 'click' || msg.op.op === 'shift')) {
+      if (applied && view && changesChest(msg.op)) {
         this.chestActor = client.sessionId
         this.session.commitChest(view)
         this.chestActor = ''
@@ -976,6 +1010,64 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       if (!p || !pd || !msg) return
       this.session.shoot(p, Number(msg.dx), Number(msg.dy), Number(msg.dz), Number(msg.power), pd.inv)
       this.ack(client, pd, msg.seq)
+    },
+
+    // guns: a shot, a filled magazine; a lucky block opened; the kit and bag brought from the lobby
+    fire: (client: Client, msg: ShootMessage & { aim?: unknown }) => {
+      this.active(client)
+      const p = this.simPlayer(client)
+      const pd = this.players.get(client.sessionId)
+      if (!p || !pd || !msg) return
+      if (this.session.fire(p, Number(msg.dx), Number(msg.dy), Number(msg.dz), msg.aim === true, pd.inv, this.world.editCount < MAX_EDITS)) this.ackShot(client, pd, msg.seq)
+      else this.ack(client, pd, msg.seq)
+    },
+    reload: (client: Client, msg: { seq?: number }) => {
+      const p = this.simPlayer(client)
+      const pd = this.players.get(client.sessionId)
+      if (!p || !pd || !msg) return
+      this.session.reload(p, pd.inv)
+      this.ack(client, pd, msg.seq)
+    },
+    open: (client: Client, msg: { seq?: number; x?: unknown; y?: unknown; z?: unknown; d?: unknown }) => {
+      this.active(client)
+      const p = this.simPlayer(client)
+      const pd = this.players.get(client.sessionId)
+      if (!p || !pd || !msg) return
+      // (a build kit puts up to two hundred blocks up)
+      if (this.world.editCount < MAX_EDITS - 200) this.session.open(p, pd.inv, msg)
+      pd.invDirty = true
+      this.ack(client, pd, msg.seq)
+    },
+    bring: (client: Client, msg: { kit?: unknown; lv?: unknown; bag?: unknown }) => {
+      const p = this.simPlayer(client)
+      const pd = this.players.get(client.sessionId)
+      if (!p || !pd || !msg) return
+      client.send('brought', this.session.bring(p, pd.inv, msg.kit, msg.lv, msg.bag))
+      pd.invDirty = true
+      pd.saveDirty = true
+      this.worldDirty = true
+    },
+
+    // what the player earned with videos (videoRewards.ts): out of the store, into their bag, and saved at once
+    video_take: (client: Client) => {
+      const pd = this.players.get(client.sessionId)
+      const store = this.store
+      const key = pd?.key
+      if (!pd || !key || !store || pd.videoBusy || !this.session.horror || this.simPlayer(client)?.dead !== false) return
+      pd.videoBusy = true
+      void store
+        .videoTake(key)
+        .then(async owed => {
+          if (!Object.keys(owed).length) return
+          const p = this.simPlayer(client)
+          // (left or died meanwhile: it waits for the next time)
+          if (!p || !this.players.has(client.sessionId) || !this.session.videos(p, owed)) return store.videoOwe(key, owed)
+          pd.invDirty = true
+          this.flushInventory(client, pd)
+          await this.savePlayer(client.sessionId, pd)
+        })
+        .catch(e => console.warn('[videos] hand-out failed:', (e as Error).message))
+        .finally(() => (pd.videoBusy = false))
     },
 
     // content phase 9: through an Ember Gate (the server picks the far side and tells the browser)
@@ -1259,8 +1351,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       } else {
         // a brand-new world: saved straight away
         const name = typeof options.publicName === 'string' ? options.publicName.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 32) : ''
-        // the pixel islands are the game's one mode ('plots'), whatever was asked
-        const mode = worldModeOf('plots')
+        // the One Block horror when it is asked for, else the pixel islands
+        const mode = worldModeOf(options.createWorld && options.mode === 'oneblock' ? 'oneblock' : 'plots')
         // the difficulty is the creator's choice, made only here (the default world is Normal)
         const difficulty = worldDifficultyOf(mode, options.createWorld ? options.difficulty : undefined)
         this.meta = { publicName: name || id, creator: null, createdAt: Date.now(), lastActiveAt: Date.now(), inviteCode: newInviteCode(), private: !!options.createWorld && !!options.privateWorld, mode, difficulty }
@@ -1277,9 +1369,15 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       console.error('[world] persistence unavailable, temporary world:', (e as Error).message)
       this.persistent = false
       this.worldId = wanted ?? DEFAULT_WORLD
-      gen = GEN_ISLES
-      this.meta = { publicName: this.worldId, mode: worldModeOf('plots') }
+      const mode = worldModeOf(options.createWorld && options.mode === 'oneblock' ? 'oneblock' : 'plots')
+      gen = mode === 'oneblock' ? GEN_VOID : GEN_ISLES
+      // (a temporary private room still needs its address: friends come in by it)
+      this.meta = { publicName: this.worldId, mode, ...(mode === 'oneblock' ? { inviteCode: newInviteCode(), private: !!options.privateWorld } : {}) }
     }
+
+    if (gen === GEN_VOID) this.maxClients = ISLE_SLOTS
+    // a party: the world waits for everybody (or for whoever made it to press START)
+    if (options.createWorld && gen === GEN_VOID && isInt(options.party) && options.party > 1) this.party = { size: Math.min(ISLE_SLOTS, options.party), started: false }
 
     this.state.seed = seed
     this.state.gen = gen
@@ -1341,6 +1439,11 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         onTrade: (playerId, view) => this.clients.find(c => c.sessionId === playerId)?.send('trades', view),
         // (a boat: with where it is, so the browser rows it from there at once)
         onRide: (playerId, mobId, m) => this.clients.find(c => c.sessionId === playerId)?.send('ride', m?.type === MobType.boat ? { mobId, boat: [m.x, m.y, m.z, m.ry] } : { mobId }),
+        onGrab: (playerId, g) => this.clients.find(c => c.sessionId === playerId)?.send('grab', g),
+        onShot: (playerId, shot) => this.sendNear('shot', { by: playerId, ...shot }, shot.f[0], shot.f[2], ARROW_RANGE + 16),
+        onGear: view => this.broadcast('gear', view),
+        onMods: view => this.broadcast('mods', view),
+        onLucky: (playerId, kind, items) => this.clients.find(c => c.sessionId === playerId)?.send('lucky', { kind, items }),
         onOpenCart: (playerId, key, size) => {
           const client = this.clients.find(c => c.sessionId === playerId)
           const pd = this.players.get(playerId)
@@ -1351,7 +1454,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
           if (view) client.send('cart_open', { key, size, slots: view.slots })
         },
         // a raid's horn and its end are heard across the village
-        onSpell: (k, x, y, z) => this.sendNear('spell', { k, x, y, z }, x, z, k === 'horn' || k === 'victory' ? ARROW_RANGE + 32 : ARROW_RANGE),
+        onSpell: (k, x, y, z) => this.sendNear('spell', { k, x, y, z }, x, z, k === 'horn' || k === 'victory' || k === 'airdrop' ? ARROW_RANGE + 32 : ARROW_RANGE),
         onJob: (playerId, job) => this.clients.find(c => c.sessionId === playerId)?.send('job', { job }),
         // Star Fall: everyone sees the fall and hears who took it (the chat line names the place)
         onStar: (kind, x, y, z, playerId) => {
@@ -1420,6 +1523,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     })
     if (chests.length) this.session.chests.load(chests.map(c => [c.key, c.slots]))
     this.session.resumeBrewing()
+    // (One Block: its water runs one block wide, and what had spread dries up)
+    if (gen === GEN_VOID) this.session.water.narrow = true
     // planted crops keep growing after a restart
     this.session.loadCrops(this.world.chunkEdits)
     // fed, bred and tamed animals come back where they were
@@ -1685,12 +1790,13 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       // key: owners of tamed wolves (guests: their session); held: animals follow their food
       // hidden: invisible players go unnoticed by monsters
       const hidden = !!pd && (pd.inv.effects.invisibility?.t ?? 0) > this.session.time
-      // (a visiting ghost counts as dead to the sim: no pickups, no blows, no block under it, monsters ignore it)
-      const ghost = this.ghosts.has(id)
-      this.simPlayers.push({ id, x: p.x, y: p.y, z: p.z, dead: p.dead || ghost, ry: p.ry, key: pd?.key ?? undefined, held: pd?.inv.held?.id, hidden, push: pd?.push, creative: this.creative, plot: p.plot })
+      this.simPlayers.push({ id, x: p.x, y: p.y, z: p.z, dead: p.dead, ry: p.ry, key: pd?.key ?? undefined, held: pd?.inv.held?.id, hidden, push: pd?.push, creative: this.creative, plot: p.plot })
     })
-    this.session.tick(dt, this.simPlayers)
-    this.tickSleep(dt)
+    // (a party still waiting for its players: time stands still)
+    if (!this.party || this.party.started) {
+      this.session.tick(dt, this.simPlayers)
+      this.tickSleep(dt)
+    }
     this.state.time = this.session.time
 
     // inventories changed by pickups go back to their owners
@@ -1769,7 +1875,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       s.burning = m.burning
       s.flags = mobFlags(m)
       s.v = mobVariant(m)
-      const rider = m.cart?.rider ?? m.rider ?? ''
+      const rider = m.cart?.rider ?? m.rider ?? m.haunt?.hold?.id ?? ''
       if (s.rider !== rider) s.rider = rider
       if (this.lastHurt.get(m.id) !== m.hurtAt) {
         this.lastHurt.set(m.id, m.hurtAt)
@@ -1845,9 +1951,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       if (!view || !me) continue
       this.state.players.forEach((p, id) => {
         if (id === c.sessionId) return
-        // (a visiting ghost is in no one's view)
-        if (this.ghosts.has(id)) view.has(p as never) && view.remove(p as never)
-        else this.fit(view, p, p.x - me.x, p.z - me.z, playerView)
+        this.fit(view, p, p.x - me.x, p.z - me.z, playerView)
       })
       this.state.mobs.forEach(m => this.fit(view, m, m.x - me.x, m.z - me.z, MOB_VIEW))
       this.state.items.forEach(it => this.fit(view, it, it.x - me.x, it.z - me.z, ITEM_VIEW))
@@ -1965,7 +2069,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       // players in (and joins already let in) take seats; checked after the last await, so two joins
       // at once never both take the last seat
       const waits = waiting.map(e => ({ key: e.key, member: e.member, since: e.since, offerUntil: e.offerUntil }))
-      if (!mayTakeSeat(key, member, this.players.size + this.seatsPending, waits, Date.now(), this.islesWorld ? ROOM_SEATS : undefined)) {
+      if (!mayTakeSeat(key, member, this.players.size + this.seatsPending, waits, Date.now(), this.islesWorld ? ROOM_SEATS : this.oneBlockWorld ? ISLE_SLOTS : undefined)) {
         throw new Error(`world ${this.worldId} is full`)
       }
       this.seatsPending++
@@ -2074,17 +2178,22 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       void this.saveWorld()
     }
 
-    // One Block: the player's own island (its first block put down the first time, a wooden pickaxe in
-    // their hand), where they start
+    // One Block: the player's own block (put down the first time), where they start
     if (this.oneBlockWorld) {
       // a guest's island goes with their progress (unless this account has one here already)
       if (carried && key) this.session.rekeyIsland(carried, key)
-      const got = this.session.ensureIsland(this.isleOwner(client.sessionId), pd.inv)
+      const me = this.isleOwner(client.sessionId)
+      let got = this.session.ensureIsland(me)
+      if (!got) {
+        // every block has somebody's name on it: the least broken one of those who are not here goes to the newcomer
+        const here = new Set(this.clients.map(c => this.isleOwner(c.sessionId)))
+        const free = this.session.islandList().filter(i => !here.has(i.owner)).sort((a, b) => a.b - b.b)[0]
+        if (free && this.session.rekeyIsland(free.owner, me)) got = this.session.ensureIsland(me)
+      }
       if (!got) {
         this.players.delete(client.sessionId)
         throw new Error(`world ${this.worldId} is full`)
       }
-      if (got.made) pd.invDirty = pd.saveDirty = true
       // (their name on their islands' team lists)
       this.session.oneBlock?.rename(this.isleOwner(client.sessionId), (auth.displayName || auth.username || '').trim() || 'Player')
       pd.spawn = this.pickSpawn(client.sessionId)
@@ -2128,6 +2237,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     if (key && (carried || (auth.accountId && firstHere && !livePos))) void this.savePlayer(client.sessionId, pd)
     // friend-join toasts: everyone else hears who came in (players far away are not in their view)
     if (auth.username) this.broadcast('joined', { username: auth.username }, { except: client })
+    this.sendParty()
     console.log(`[world] ${this.worldId}: ${client.sessionId} joined as ${auth.playerId}${rec ? ' (saved progress)' : ''} (${this.clients.length}/${this.seatCap})`)
   }
 
@@ -2152,7 +2262,6 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       for (const c of this.clients) if (c.sessionId !== client.sessionId && team.includes(this.isleOwner(c.sessionId))) this.isleBackHome(c, 'The island\'s owner left: back to your own island')
     }
     this.isleAt.delete(client.sessionId)
-    this.ghosts.delete(client.sessionId)
     this.isleInvites.delete(client.sessionId)
     for (const [sid, inv] of this.isleInvites) if (inv.from === client.sessionId) this.isleInvites.delete(sid)
     this.players.delete(client.sessionId)
@@ -2160,6 +2269,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     this.session.forget(client.sessionId)
     this.updateOnline(pd ? Date.now() : undefined)
     this.sendSleepers()
+    this.sendParty()
     console.log(`[world] ${this.worldId}: ${client.sessionId} left (${this.clients.length}/${this.seatCap})`)
 
     // autosave what changed whenever a player leaves; the last one out closes the room

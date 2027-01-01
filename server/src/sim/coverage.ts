@@ -10,6 +10,7 @@
  */
 import { B, BLOCK_DEFS, BREAKS_INTO, GROW, HARDENS, HARVEST, STRIP, blockDrops } from './blocks.ts'
 import { BLOCK_DATA, ITEM_REGISTRY, LOOT_REGISTRY, MOB_DATA, RECIPE_REGISTRY, resolveIngredient, recipeIngredients } from './content/index.ts'
+import { LUCKY_KINDS } from './content/data/guns.ts'
 import { PEDDLER_TRADES, PROFESSIONS } from './content/data/townsfolk.ts'
 import { CHUNK } from './constants.ts'
 import { generateChunk, villageInCell } from './worldgen.ts'
@@ -29,7 +30,7 @@ export const NOT_OBTAINABLE: Record<string, string> = {
   basalt_jade_ore: 'jade forms only in mountains, above the basalt layer'
 }
 /** items used in ways recipes and trades do not show (ammunition, buckets, bottles, the anvil, rails) */
-const SPECIAL_USES = new Set(['arrow', 'backpack', 'bucket', 'water_bucket', 'lava_bucket', 'milk_bucket', 'glass_bottle', 'water_bottle', 'enchanted_book', 'minecart', 'chest_minecart', 'funnel_minecart', 'saddle', 'boat'])
+const SPECIAL_USES = new Set(['arrow', 'ammo', 'backpack', 'bucket', 'water_bucket', 'lava_bucket', 'milk_bucket', 'glass_bottle', 'water_bottle', 'enchanted_book', 'minecart', 'chest_minecart', 'funnel_minecart', 'saddle', 'boat'])
 
 export type Coverage = {
   /** items no way of play gives */
@@ -130,8 +131,11 @@ export const contentCoverage = (worldBlocks: Set<number> = sampleWorldBlocks()):
     add(m.lays?.item)
     add(m.shear?.item)
   }
-  // every chest, keep, tower and dig table
-  for (const t of LOOT_REGISTRY.values()) if (t.id.startsWith('chests/') || t.id.startsWith('archaeology/')) for (const e of t.entries) add(e.item)
+  // the lucky blocks of One Block Horror: out of the one block, or from the lobby's stall
+  blocks.add(B.lucky_block)
+  for (const k of LUCKY_KINDS) add(`lucky_${k.id}`)
+  // every chest, keep, tower and dig table, and what the lucky blocks and airdrops hold
+  for (const t of LOOT_REGISTRY.values()) if (t.id.startsWith('chests/') || t.id.startsWith('archaeology/') || t.id.startsWith('lucky/') || t.id.startsWith('airdrop/')) for (const e of t.entries) add(e.item)
 
   const itemBlock = new Map<string, number>()
   for (const it of ITEM_REGISTRY.values()) if (it.block !== undefined) itemBlock.set(it.id, it.block)

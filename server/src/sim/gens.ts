@@ -23,6 +23,8 @@ export const GEN_VOID = 100
  * GEN_VOID up is a made world, not natural land.
  */
 export const GEN_ISLES = 103
+/** the One Block horror's lobby (lobby.ts): only ever made in a browser, no room has it */
+export const GEN_LOBBY = 104
 /** the world of islands (plots.ts) */
 export const isIslesGen = (gen: number | undefined) => gen === GEN_ISLES
 /** a made world (One Block's void, the islands): no natural land, villages, realms or gates */

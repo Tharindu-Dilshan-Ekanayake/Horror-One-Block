@@ -37,6 +37,8 @@ export type Options = {
   goals: boolean
   /** world chat (T): shown and usable */
   chat: boolean
+  /** One Block Horror: something may come right up to your face (horror/haunts.ts) */
+  scares: boolean
 }
 
 export const DEFAULTS: Options = {
@@ -58,7 +60,8 @@ export const DEFAULTS: Options = {
   nameTags: true,
   bubbles: true,
   goals: true,
-  chat: true
+  chat: true,
+  scares: true
 }
 
 /** what each number may be (min, max) */

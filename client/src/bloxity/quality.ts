@@ -10,7 +10,7 @@
  *
  * Every visual feature asks this store before rendering.
  */
-import { isMobile } from '../utils'
+import { isMobile, screenSize } from '../utils'
 import { ROOM_SEATS } from '../../../server/src/sim/plots.ts'
 
 export type Quality = 'LOW' | 'MEDIUM' | 'HIGH'
@@ -218,7 +218,7 @@ class QualityStore {
     // 1. resolution first: down a step after 2 s under 50 fps, up again after 6 s at 58 or more (not
     // above a level that just proved too much)
     // a LOW PC may go down to about 560 000 drawn pixels (60 % of a small laptop screen, ~52 % of 1080p)
-    const pixels = window.innerWidth * window.innerHeight * Math.min(window.devicePixelRatio || 1, this.current.dpr) ** 2
+    const pixels = screenSize.w * screenSize.h * Math.min(window.devicePixelRatio || 1, this.current.dpr) ** 2
     const floor = !isMobile && this.current.name === 'LOW' ? Math.max(0.5, Math.min(0.6, Math.sqrt(560000 / pixels))) : 0.75
     // (phones: their limit is the processor, fewer pixels would only blur)
     if (isMobile) {

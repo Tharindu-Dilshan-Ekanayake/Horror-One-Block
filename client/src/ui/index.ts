@@ -24,18 +24,24 @@ import { DIST_KEY, options, type ChangeSource, type OptionKey, type Options } fr
 import { terrainUniforms } from '../voxel/material'
 import { isMobile, onTouchMode } from '../utils'
 import * as THREE from 'three'
-import Network, { CLOSE_AFK, CLOSE_REPLACED, JoinGivenUp, WorldBusyError, isBadInvite, isWorldFull, isWorldInactive, isWorldMissing, isWorldPrivate, playedBefore, type Welcome, type WorldTarget } from '../network'
-import { ApiError, quickPlay, takeQuickPlay, type QuickPick } from '../network/api'
+import Network, { type PartyInfo, CLOSE_AFK, CLOSE_REPLACED, JoinGivenUp, WorldBusyError, isBadInvite, isWorldFull, isWorldInactive, isWorldMissing, isWorldPrivate, playedBefore, type Welcome, type WorldTarget } from '../network'
+import { ApiError, parseWorldCode, quickPlay, quickPlayOneBlock, takeQuickPlay, type QuickPick } from '../network/api'
 import IsleBar, { type IsleKey } from './isleBar'
-import { linkedRoom, openedForRoom } from './rooms'
+import { linkedRoom, openedForRoom, wantsIsles } from './rooms'
+import { PartyWait, TitleMenu } from '../horror/menu'
+import type Lobby from '../horror/lobby'
+import type HorrorPlay from '../horror/play'
+import { stageInfo, type IslandView } from '../../../server/src/sim/oneblock.ts'
+import { isBed } from '../../../server/src/sim/blocks.ts'
 import type { SoloGame } from '../solo'
-import type { InvitePanel, VisitPanel } from './friends'
+import type { VisitPanel } from './friends'
+import type Videos from '../horror/videos'
 import VoxelTerrain from '../voxel'
 import GameWorld from '../world'
-import { GAME_SLUG, boxity, type SettingKey } from '../bloxity'
+import { HOSTING_ID, boxity, type SettingKey } from '../bloxity'
 import { DEFAULT_GRAPHICS, quality, qualityFromSetting } from '../bloxity/quality'
 import { ANY_PLOT, EVENT_SPAWN, ISLES_LOOK_SEED, LAYOUT_SPAN, LAYOUT_VIEW_CHUNKS, NO_PLOT, PLOTS, PLOT_TURN, ROOM_SEATS, STARTER_HOTBAR, cellChunk, mayBuild, plotAt, plotSpawn, plotYaw, turnPoint, type VisitRow } from '../../../server/src/sim/plots.ts'
-import { GEN_ISLES, isIslesGen } from '../../../server/src/sim/gens.ts'
+import { GEN_ISLES, GEN_LOBBY, isIslesGen } from '../../../server/src/sim/gens.ts'
 import { AHEAD_MAX } from '../../../server/src/sim/ahead.ts'
 import Home from '../saves/home'
 import { bootDone, bootStep } from '../boot'
@@ -62,6 +68,17 @@ const hasFlown = () => {
 /** on the way to another island at most this long (ms): then there anyway, its land coming in behind the loading screen */
 const GO_MS = 4000
 const ON_WAY = 'On the way...'
+/** the page is the One Block horror (a title menu, no islands made ahead), not the pixel islands */
+const HORROR = !wantsIsles()
+/** its rooms seat this many (the server: sim/oneblock.ts ISLE_SLOTS) */
+const PARTY_SEATS = 5
+/** a horror world's connection lost: joined again this many times, then the title menu */
+const BACK_TRIES = 5
+/** the horror's void: below this a player has fallen off, and it costs this much */
+const VOID_Y = -8
+const VOID_HARM = 8
+/** in the horror blocks break this many times as fast */
+const HORROR_QUICK = 1.8
 /** under the buttons while there is no room: nobody has to wait for one */
 const WAIT_JOIN = 'Connecting... you can build already'
 const WAIT_LOST = 'Connection lost: you can go on building'
@@ -78,7 +95,9 @@ const markFlown = () => {
 }
 
 export default class UI {
+  private canvas: HTMLElement | null = null
   constructor(terrain: VoxelTerrain, control: Control, network: Network, world: GameWorld, renderer?: THREE.WebGLRenderer) {
+    this.canvas = renderer?.domElement ?? null
     this.terrain = terrain
     this.network = network
     this.control = control
@@ -106,7 +125,6 @@ export default class UI {
       () => this.goAcross(),
       () => void this.openVisit(),
       () => this.goBoating(),
-      () => void this.openInvite(),
       a => this.keyOf(a)
     )
     control.onRefused = () => this.notMine()
@@ -154,7 +172,8 @@ export default class UI {
       if (open !== this.invScreenOpen) this.screenToast(open)
     }
     const invWatch = new MutationObserver(invOpen)
-    document.querySelectorAll('.inv-screen').forEach(el => invWatch.observe(el, { attributes: true, attributeFilter: ['class'] }))
+    this.watchScreen = el => invWatch.observe(el, { attributes: true, attributeFilter: ['class'] })
+    document.querySelectorAll<HTMLElement>('.inv-screen').forEach(this.watchScreen)
     world.onCartOpen = size => {
       if (!this.playing || this.anyScreenOpen()) return
       const screen = size === 5 ? this.funnelScreen : this.chestScreen
@@ -211,14 +230,14 @@ export default class UI {
     // the pause menu's Resume
     this.play?.addEventListener('click', () => {
       if (!this.playing) return
-      if (isMobile) this.onPlay()
+      if (isMobile || this.inLobby) this.onPlay()
       else control.control.lock()
     })
 
     // the islands are the game's one kind of map (style.css body.ground-game). There is no title page (the
     // user, 2026-12-28: "load straight into the server"): the game opens in a room, on the player's own island
-    document.body.classList.add('ground-game')
-    this.inviteBtn?.addEventListener('click', () => void this.openInvite())
+    if (HORROR) this.horrorSetup()
+    else document.body.classList.add('ground-game')
     this.exitBtn?.addEventListener('click', () => void this.exitSolo())
 
     // a world open on another server: keep retrying, the player can retry now or give up
@@ -243,7 +262,7 @@ export default class UI {
     // onto the player's own island (openLocalIsles), as a room with a free place is joined; or, opened by a
     // friend's invite link (its room code) or Boxity's Join button (?roomId=), that room
     setTimeout(() => {
-      if (!openedForRoom()) return this.playPublic()
+      if (!openedForRoom()) return HORROR ? this.showTitle() : this.playPublic()
       const linked = linkedRoom()
       void this.enter(() => this.joinWorld(linked ?? {}))
     }, 0)
@@ -259,6 +278,9 @@ export default class UI {
             ? `You were idle${network.afkMinutes >= 1 ? ` for ${network.afkMinutes} minute${network.afkMinutes === 1 ? '' : 's'}` : ''}, so you left the map to free your place.`
             : 'You joined this map from another tab or device.'
         this.showAway(why)
+      } else if (HORROR) {
+        this.fail('The connection to the world was lost.', true)
+        this.horrorFailed(true)
       } else {
         this.openLocalIsles()
         this.fail('The connection to the map was lost.', true)
@@ -278,8 +300,13 @@ export default class UI {
         return boxity.isEmbedded() ? () => boxity.showCustomizer() : null
       },
       onOpen: () => boxity.screen('panel'),
-      onClose: () => boxity.screen('menu')
+      onClose: () => {
+        if (!this.overBag) return boxity.screen('menu')
+        this.overBag = false
+        this.backToGame()
+      }
     })
+    this.bagMenu()
     this.setting?.addEventListener('click', () => this.optionsScreen.open())
     control.tapActions = touchActions() === 'tap'
     // what each option does: now, and whenever one changes
@@ -409,7 +436,7 @@ export default class UI {
     // ---- inventory / crafting screens
     control.onOpenCrafting = () => this.openInventory(3)
     const relock = () => {
-      if (this.playing && !isMobile) control.control.lock()
+      if (this.playing && !isMobile && !this.overBag) control.control.lock()
     }
     // world chat (T): lines from the server; what this player types goes to everyone in the world
     this.chat.onClose = relock
@@ -428,6 +455,7 @@ export default class UI {
     // survival multiplayer: the server picks where we come back after dying (apart from the others)
     network.onSpawnSpot = (x, y, z) => {
       this.spawn = { x, y, z }
+      if (this.world.horror) control.voidSpot = this.spawn
     }
     network.onChat = (line, own) => {
       if (!this.chatOn()) return
@@ -467,10 +495,6 @@ export default class UI {
     }
     // the bag box beside the hotbar (mouse and keys): as E
     this.hotbar.onBag = this.joystick.onInventory
-    this.joystick.onPause = () => {
-      this.closeScreens()
-      this.onPause()
-    }
 
     // keys (Options > Key Binds; defaults E inventory, B new waypoint,
     // F fullscreen; never P: Boxity's pause menu). Esc closes screens. Typing a name never triggers them.
@@ -506,7 +530,14 @@ export default class UI {
     // play / pause handler
     document.addEventListener('pointerlockchange', () => {
       if (document.pointerLockElement) this.onPlay()
-      else if (!this.anyScreenOpen() && !this.hud.deathOpen && this.playing && !isMobile) this.onPause()
+      else if (!this.anyScreenOpen() && !this.hud.deathOpen && this.playing && !isMobile && !this.inLobby) this.onPause()
+    })
+
+    // Boxity's menu lets go of the mouse and gives it back
+    boxity.onPointerLock.on(on => {
+      if (isMobile) return
+      if (!on) return control.control.unlock()
+      if (this.playing && !this.inLobby && !this.anyScreenOpen() && !this.hud.deathOpen && !control.control.isLocked) control.control.lock()
     })
 
     document.addEventListener('contextmenu', e => e.preventDefault())
@@ -514,7 +545,7 @@ export default class UI {
     // click the world to grab the mouse again (its own canvas: the loading picture has some too)
     renderer?.domElement.addEventListener('click', (e: Event) => {
       e.preventDefault()
-      if (!this.playing || this.anyScreenOpen() || this.hud.deathOpen) return
+      if (!this.playing || (this.inLobby && !this.lobby!.firing) || this.anyScreenOpen() || this.hud.deathOpen) return
       !isMobile && control.control.lock()
     })
   }
@@ -570,7 +601,6 @@ export default class UI {
   // the pause menu's buttons
   play = document.querySelector('#play')
   setting = document.querySelector('#setting')
-  private inviteBtn = document.querySelector<HTMLButtonElement>('#invite-friends')
   private exitBtn = document.querySelector<HTMLButtonElement>('#exit-solo')
   /** the map played now, over the pause menu's buttons */
   private roomEl = document.querySelector<HTMLElement>('#menu-room')
@@ -860,6 +890,7 @@ export default class UI {
    */
   async joinWorld(target: WorldTarget, opts: { fromPanel?: boolean; quick?: boolean } = {}): Promise<WayEnd> {
     const fromPanel = !!opts.fromPanel
+    this.leaveLobby()
     if (this.joining || (this.playing && !this.world.local)) return 'failed'
     this.joining = true
     const run = this.wayRun
@@ -874,7 +905,8 @@ export default class UI {
       // (the server always says; the event island otherwise)
       const plot = w?.plot ?? NO_PLOT
       const spawn = w?.spawn ?? (plot >= 0 ? plotSpawn(plot) : { ...EVENT_SPAWN })
-      const name = w?.publicName || w?.world || 'Pixel Island'
+      const horror = snap.mode === 'oneblock'
+      const name = w?.publicName || w?.world || (horror ? GAME_TITLE : 'Pixel Island')
       // the islands made here meanwhile become the room's (the land stays, everyone's builds come in:
       // voxel goRemote), the player on their own as they are
       const inPlace = this.world.local && snap.gen === this.terrain.genVersion
@@ -902,11 +934,15 @@ export default class UI {
         this.chat.setShown(this.chatOn())
         performance.mark('mb:room')
       } else {
+        // (whose block is where came with the welcome)
+        const blocks = this.world.oneBlocks
         this.world.stop()
+        this.world.oneBlocks = blocks
         this.terrain.newWorld(snap.seed, [], true, snap.gen)
         this.world.plot = plot
-        this.home.watch(plot, this.who(), true)
-        this.enterWorld(w?.pos ?? spawn, spawn, name)
+        if (!horror) this.home.watch(plot, this.who(), true)
+        if (horror) this.beginHorror(w)
+        this.enterWorld(w?.pos ?? spawn, spawn, horror ? GAME_TITLE : name, horror)
         // everyone comes in by their gate, looking over their island
         if (this.world.isles) this.control.face(plotYaw(plot))
       }
@@ -921,8 +957,8 @@ export default class UI {
       // came in with it)
       const code = w?.invite || (w?.world && target.invite ? `${w.world}-${target.invite}` : '')
       this.roomCode = w?.private ? code : (w?.world ?? '')
-      this.isleBar.setInvite(w?.private ? code : '')
-      this.roomName = w?.private ? `${name} - private room` : `${name} - open to everyone`
+      this.roomName = horror ? (this.roomCode ? `Your code: ${this.roomCode}` : '') : w?.private ? `${name} - private room` : `${name} - open to everyone`
+      this.showParty()
       this.refreshRoomButtons()
       // the connection lost later: back into this same map (never another new one)
       if (w?.world) {
@@ -944,7 +980,7 @@ export default class UI {
       console.error('[multiplayer] could not connect', e)
       if (isWorldMissing(e)) this.fail('There is no map with that code.', false)
       else if (isBadInvite(e)) this.fail('That code is not right. Check it with your friend.', false)
-      else if (isWorldFull(e)) this.fail(`That map is full right now (${ROOM_SEATS} players).`, false)
+      else if (isWorldFull(e)) this.fail(`That map is full right now (${HORROR ? PARTY_SEATS : ROOM_SEATS} players).`, false)
       else if (isWorldPrivate(e)) this.fail('That map is private: you need its full code, like W05-7KQ.', false)
       else if (isWorldInactive(e)) this.fail('Nobody has played that map for a while, so only its builders can open it.', false)
       else this.fail('Could not reach the server.', true)
@@ -962,7 +998,7 @@ export default class UI {
     const isles = this.world.isles
     this.homeSlot = Math.max(0, this.world.plot)
     setLayoutWall(isles)
-    this.control.voidSpot = isles ? plotSpawn(this.homeSlot) : null
+    this.control.voidSpot = isles ? plotSpawn(this.homeSlot) : this.world.horror ? this.spawn : null
     // the whole layout in view: so is everyone in the room, with their real avatar
     this.network.remotePlayers.viewRange = isles ? LAYOUT_SPAN : 0
     this.applyDistance()
@@ -981,39 +1017,45 @@ export default class UI {
 
   /** into one of the player's own maps on this device (id: '' makes a new one), with no server at all */
   async playSolo(id: string, name: string) {
+    this.leaveLobby()
     if (this.entering || this.joining || this.playing) return
     this.entering = true
     // (at the tap: the rest takes a moment, and the browser gives the mouse only to a click)
-    this.enterScreen.show(name)
+    this.title?.close()
+    this.enterScreen.show(HORROR ? GAME_TITLE : name)
     this.enterScreen.step('Opening your map')
     boxity.screen('lobby')
     this.grabMouse()
     let game: SoloGame | null = null
     try {
       const { openMap } = await import('../solo')
-      game = await openMap(id, name, () => this.soloTrouble())
+      game = await openMap(id, name, () => this.soloTrouble(), HORROR ? 'oneblock' : 'plots')
       const snap = await this.network.joinSolo(game.room.asRoom())
       const w = snap.welcome
       this.solo = game
       this.waypoints.set(w?.waypoints ?? [])
       const spawn = w?.spawn ?? plotSpawn(0)
+      const blocks = this.world.oneBlocks
       this.world.stop()
+      this.world.oneBlocks = blocks
       this.terrain.newWorld(snap.seed, [], true, snap.gen)
       // (single player: all six islands are the player's)
-      this.world.plot = ANY_PLOT
-      this.enterWorld(w?.pos ?? spawn, spawn, game.name, true)
+      if (HORROR) this.beginHorror(w)
+      else this.world.plot = ANY_PLOT
+      this.enterWorld(w?.pos ?? spawn, spawn, HORROR ? GAME_TITLE : game.name, true)
       this.control.face(0)
-      this.settle(w, true)
+      this.settle(w, !HORROR)
       this.roomName = `${game.name} - saved on this device`
       this.refreshRoomButtons()
       const hint = id ? 'Welcome back! Your map saves by itself' : 'All six islands are yours: build anything! It saves by itself'
-      this.whenIn(() => setTimeout(() => this.solo === game && this.toast(hint, 5000), 600))
+      if (!HORROR) this.whenIn(() => setTimeout(() => this.solo === game && this.toast(hint, 5000), 600))
     } catch (e) {
       console.error('[solo] could not open the map', e)
       this.network.leave()
       game?.close()
       this.solo = null
       this.entering = false
+      if (HORROR) this.leaveRoom()
       this.playPublic(e instanceof Error && e.name === 'SoloError' ? e.message : 'This map could not be opened. Check the internet connection once, then try again.')
     } finally {
       this.entering = false
@@ -1037,7 +1079,13 @@ export default class UI {
   private leaving = false
   async exitSolo() {
     const solo = this.solo
-    if (this.leaving || !solo) return
+    if (this.leaving) return
+    if (!solo) {
+      // a party world: to the title menu (the world stays with the others)
+      if (!HORROR) return
+      this.leaveRoom()
+      return this.showTitle()
+    }
     this.leaving = true
     if (this.exitBtn) this.exitBtn.textContent = 'Saving...'
     this.takePicture()
@@ -1079,7 +1127,7 @@ export default class UI {
   /** main.ts, once the first frame is drawn: the boot screen goes as soon as there is something under it */
   firstFrame() {
     this.framed = true
-    if (this.playing || this.busyTarget) this.endBoot()
+    if (this.playing || this.busyTarget || this.title?.isOpen) this.endBoot()
   }
   /** the boot screen away (the entering screen under it looks the same: it seems to carry on) */
   private endBoot() {
@@ -1098,6 +1146,7 @@ export default class UI {
   private publicWay = () => this.joinPublic()
   /** into a room open to everyone; why: what happened to the one the player was in or after */
   private playPublic(why = '') {
+    if (HORROR) return this.showTitle(why)
     this.stopRetry()
     this.connectTries = 0
     this.elsewhere = why
@@ -1113,7 +1162,7 @@ export default class UI {
     if (!this.awayEl) {
       const el = (this.awayEl = document.createElement('div'))
       el.className = 'busy-panel hidden'
-      el.innerHTML = '<div class="busy-box away-box" role="dialog" aria-modal="true"><div class="busy-title">Build Your Pixel Island</div><div class="away-why"></div><button class="button">Play</button></div>'
+      el.innerHTML = '<div class="busy-box away-box" role="dialog" aria-modal="true"><div class="busy-title">' + GAME_TITLE + '</div><div class="away-why"></div><button class="button">Play</button></div>'
       el.querySelector('button')!.addEventListener('click', () => {
         el.classList.add('hidden')
         if (navigator.onLine) this.grabMouse()
@@ -1159,7 +1208,14 @@ export default class UI {
     if (this.entering || this.joining) return
     this.entering = true
     const run = this.wayRun
-    if (!this.playing) {
+    if (HORROR && !this.playing) {
+      this.title?.close()
+      if (!this.bootUp || this.framed) {
+        this.enterScreen.show(GAME_TITLE)
+        this.enterScreen.step('Connecting...')
+        this.endBoot()
+      }
+    } else if (!this.playing) {
       // the island as this device last had it (a few ms; saves/home.ts READ_MS at most)
       await this.home.ready
       if (run !== this.wayRun) return
@@ -1231,6 +1287,297 @@ export default class UI {
     this.isleBar.setStatus((this.waitLine = WAIT_JOIN))
     performance.mark('mb:local')
   }
+  // ------------------------------------------------------------ the One Block horror (horror/)
+
+  /** its title menu, the screen a party waits on, and what is on the screen in play (null: not loaded yet) */
+  private title: TitleMenu | null = null
+  private party: PartyWait | null = null
+  horror: HorrorPlay | null = null
+  /** the scene its labels and skyline are drawn in (main.ts) */
+  scene: THREE.Scene | null = null
+  private watchScreen: (el: HTMLElement) => void = () => {}
+  private isle: IslandView | null = null
+  private partyInfo: PartyInfo | null = null
+  /** the head of the player's bed: where they come back */
+  private bed: Spawn | null = null
+  private playCode: Promise<void> | null = null
+
+  /** the look of the phase the player's block is in (main.ts: the sky) */
+  get phaseLook() {
+    return this.isle ? stageInfo(this.isle.s).look : undefined
+  }
+
+  private horrorSetup() {
+    document.body.classList.add('oneblock')
+    this.title = new TitleMenu({
+      solo: (id, name) => void this.playSolo(id, name),
+      party: n => this.way({ create: true, mode: 'oneblock', private: true, party: n, publicName: GAME_TITLE }),
+      join: code => {
+        const to = parseWorldCode(code)
+        if (to) this.way(to)
+        return !!to
+      },
+      quick: () => void this.enter(() => this.quickHorror()),
+      options: () => this.optionsScreen.open()
+    })
+    this.party = new PartyWait({
+      start: () => this.network.sendPartyStart(),
+      leave: () => {
+        this.leaveRoom()
+        this.showTitle()
+      }
+    })
+    this.network.onIsland = (v, news) => {
+      this.isle = v
+      this.horror?.island(v, news)
+    }
+    this.network.onParty = p => {
+      this.partyInfo = p
+      this.showParty()
+    }
+  }
+
+  private way(target: WorldTarget) {
+    this.connectTries = 0
+    this.grabMouse()
+    void this.enter(() => this.joinWorld(target))
+  }
+
+  /** the title menu; why: what happened to the world just left */
+  private showTitle(why = '') {
+    this.stopRetry()
+    this.connectTries = 0
+    this.failure = ''
+    // (?menu: the plain menu, for a device that cannot carry the lobby, and for the test scripts)
+    if (!new URLSearchParams(location.search).has('menu')) return void this.openLobby(why)
+    this.openMenu(why)
+  }
+
+  // ---- the lobby (horror/lobby.ts, fetched when first needed)
+  lobby: Lobby | null = null
+  private lobbyCode: Promise<Lobby> | null = null
+  /** counts the ways into it: one overtaken by a world stops */
+  private lobbyRun = 0
+  /** the player is in the lobby */
+  get inLobby() {
+    return !!this.lobby?.isOpen
+  }
+  private loadLobby() {
+    return (this.lobbyCode ??= import('../horror/lobby').then(m => {
+      const { world, control, network, terrain } = this
+      const to = (target: WorldTarget) => this.enter(() => this.joinWorld(target))
+      return (this.lobby = new m.default({
+        scene: this.scene!,
+        camera: control.camera,
+        canvas: this.canvas!,
+        terrain,
+        world,
+        control,
+        network,
+        audio: control.audio,
+        toast: (text, ms) => this.toast(text, ms),
+        free: () => this.playing && !this.menuOpen && !this.enterScreen.covers && !control.held,
+        menu: () => (this.menuOpen ? this.onPlay() : this.onPause()),
+        options: () => this.optionsScreen.open(),
+        videos: () => void this.openVideos(),
+        solo: (id, name) => void this.playSolo(id, name || `Block ${new Date().toLocaleDateString()}`),
+        party: async n => {
+          this.leaveLobby()
+          this.connectTries = 0
+          this.grabMouse()
+          await to({ create: true, mode: 'oneblock', private: true, party: n, publicName: GAME_TITLE })
+          return this.network.connected ? this.roomCode : ''
+        },
+        join: code => {
+          const target = parseWorldCode(code)
+          if (!target) return false
+          this.leaveLobby()
+          this.way(target)
+          return true
+        },
+        quick: () => {
+          this.leaveLobby()
+          this.grabMouse()
+          void this.enter(() => this.quickHorror())
+        }
+      }))
+    }))
+  }
+
+  /** onto the plaza, made on this device (no server is waited for); why: what happened to the world just left */
+  private async openLobby(why: string) {
+    if (this.inLobby) return
+    const run = ++this.lobbyRun
+    if (!isMobile) this.control.control.unlock()
+    if (!this.bootUp || this.framed) {
+      this.enterScreen.show(GAME_TITLE)
+      this.endBoot()
+    }
+    let lobby: Lobby
+    try {
+      lobby = await this.loadLobby()
+    } catch (e) {
+      // (its code did not come: the plain menu plays too)
+      console.error('[lobby]', e)
+      this.lobbyCode = null
+      if (run === this.lobbyRun) this.openMenu(why)
+      return
+    }
+    if (run !== this.lobbyRun || this.playing || this.entering || this.joining) return
+    this.world.stop()
+    this.terrain.newWorld(0.5, [], false, GEN_LOBBY)
+    this.world.goLocal(NO_PLOT, [])
+    this.waypoints.set([])
+    this.network.remotePlayers.viewRange = 0
+    this.applyDistance()
+    lobby.open()
+    this.enterWorld(lobby.spawn, lobby.spawn, GAME_TITLE, true)
+    const c = this.control
+    c.face(0)
+    c.voidSpot = lobby.spawn
+    c.voidY = 36
+    c.voidHarm = 0
+    this.roomName = ''
+    this.refreshRoomButtons()
+    if (why) this.whenIn(() => setTimeout(() => this.inLobby && this.toast(why, 5000), 500))
+    // (the game's own code, while the player walks about)
+    this.whenIn(() => void this.loadPlay())
+  }
+  /** off the plaza, on the way into a world */
+  private leaveLobby() {
+    this.lobbyRun++
+    // (the lobby is the only place of this game made here, with no room)
+    if (HORROR && this.world.local) this.leaveRoom()
+  }
+
+  private openMenu(why: string) {
+    this.enterScreen.hide()
+    this.title?.open(why)
+    if (!isMobile) this.control.control.unlock()
+    this.endBoot()
+    boxity.screen('menu')
+    void this.loadPlay()
+  }
+
+  /** the code of what is on the screen in play, fetched while the menu is up */
+  private loadPlay() {
+    return (this.playCode ??= import('../horror/play').then(
+      m => {
+        const { world, control, network } = this
+        this.horror = new m.default({
+          scene: this.scene!,
+          world,
+          control,
+          network,
+          audio: control.audio,
+          toast: (text, ms, urgent) => this.toast(text, ms, urgent),
+          free: () => this.playing && !this.menuOpen && !this.enterScreen.covers && !this.party?.isOpen && !control.survival.dead,
+          opened: () => {
+            boxity.screen('panel')
+            if (!isMobile) control.control.unlock()
+          },
+          closed: () => {
+            if (this.playing && !isMobile && !control.survival.dead) control.control.lock()
+          },
+          anyOpen: () => this.anyScreenOpen(),
+          // (nothing to ask for where no game server is known: a local page)
+          videos: () => void (HOSTING_ID || !this.solo ? this.loadVideos().then(v => v.deliver()).catch(() => undefined) : undefined),
+          watch: el => this.watchScreen(el),
+          bed: (x, y, z) => (this.bed = { x, y, z }),
+          bag: this.inventoryScreen
+        })
+        if (world.horror) this.horror.start(this.isle)
+      },
+      e => {
+        this.playCode = null
+        console.error('[horror]', e)
+      }
+    ))
+  }
+
+  /** a horror world is in: its rules in the browser */
+  private beginHorror(w: Welcome | null) {
+    const c = this.control
+    this.world.horror = true
+    this.isle = w?.isle ?? this.isle
+    this.bed = w?.bed ?? null
+    c.voidY = VOID_Y
+    c.voidHarm = VOID_HARM
+    c.quick = HORROR_QUICK
+    c.onVoid = () => this.network.sendIsleRecover()
+    c.audio.setDread(0.1)
+    if (this.horror) this.horror.start(this.isle)
+    else void this.loadPlay()
+  }
+  private endHorror() {
+    if (!HORROR) return
+    const c = this.control
+    this.horror?.stop()
+    this.party?.hide()
+    this.partyInfo = null
+    this.isle = null
+    this.bed = null
+    this.world.horror = false
+    c.voidY = -64
+    c.voidHarm = 4
+    c.quick = 1
+    c.onVoid = null
+    c.held = false
+    c.audio.setDread(-1)
+  }
+
+  /** the party's screen: up until everyone is in (or its maker starts without the rest) */
+  private showParty() {
+    const p = this.partyInfo
+    if (!this.party || !p) return
+    if (!p.started && this.network.connected) {
+      this.party.show(p, this.roomCode)
+      if (!isMobile) this.control.control.unlock()
+      return
+    }
+    if (!this.party.isOpen) return
+    this.party.hide()
+    if (!this.enterScreen.open) this.control.held = false
+    this.grabMouse()
+  }
+
+  /** a world open to everyone: the one with the player's block first */
+  private async quickHorror(): Promise<WayEnd> {
+    const full: string[] = []
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let pick: QuickPick
+      try {
+        pick = await quickPlayOneBlock(full, '', await boxity.guestKey())
+      } catch {
+        this.fail('Could not reach the server.', true)
+        return 'failed'
+      }
+      const r = await this.joinWorld(pick.worldId ? { worldId: pick.worldId } : { create: true, mode: 'oneblock', publicName: GAME_TITLE }, { quick: true })
+      if (r !== 'full') return r
+      if (pick.worldId) full.push(pick.worldId)
+    }
+    this.fail('Every world filled up just now.', true)
+    return 'failed'
+  }
+
+  /** the way in failed, or the connection was lost: back into a world that was played, a few times; else the menu says why */
+  private horrorFailed(lost = false) {
+    if ((lost || this.connectTries) && this.failureRetry && this.connectTries < BACK_TRIES) {
+      this.stopRetry()
+      this.enterScreen.show(GAME_TITLE)
+      this.enterScreen.step('Connection lost. Trying again...')
+      const why = this.failure
+      this.connectTimer = setTimeout(() => {
+        this.connectTimer = null
+        if (this.playing) return
+        this.failure = why
+        void this.enter(this.localWay)
+      }, retryPause(this.connectTries++))
+      return
+    }
+    this.showTitle(this.failure || 'Could not join that world.')
+  }
+
   /** the way into a room now (tried again after a failure) */
   private localWay: () => Promise<WayEnd> = this.publicWay
   /** what the bar says while there is no room: one calm line, whatever the way in is at */
@@ -1249,6 +1596,7 @@ export default class UI {
    * connection to a room dropped
    */
   private localFailed(lost = false) {
+    if (HORROR) return this.horrorFailed(lost)
     if (!this.failureRetry && this.localWay !== this.publicWay) {
       const why = this.failure || 'Could not join that map.'
       // (the player stays where they are)
@@ -1276,7 +1624,6 @@ export default class UI {
   private roomCode = ''
   /** the Invite panel (ui/friends: loaded when it first opens) */
   private friendsUi: Promise<typeof import('./friends')> | null = null
-  private invitePanel: InvitePanel | null = null
   private loadFriendsUi() {
     return (this.friendsUi ??= import('./friends').catch(e => {
       this.friendsUi = null
@@ -1284,26 +1631,74 @@ export default class UI {
     }))
   }
 
-  /** Invite: the friends to call into this room, and its link to send */
-  private async openInvite() {
-    if (!this.roomCode) return
-    const ui = await this.loadFriendsUi()
-    // back to building once it closes (a desktop's mouse is the game's again), unless the pause menu is
-    // open under it (opened from there)
-    this.invitePanel ??= new ui.InvitePanel({
-      friends: () => boxity.getFriends(),
-      seats: ROOM_SEATS,
-      invite: userId => boxity.inviteFriend(userId),
-      signedIn: () => !!boxity.getUser(),
-      game: GAME_SLUG,
-      onClose: () => {
-        if (this.playing && !this.menuOpen && !isMobile) this.control.control.lock()
-        if (this.playing && !this.menuOpen) boxity.screen('gameplay')
-      }
+  /** options or the free items are open over the bag: the mouse stays free until they close */
+  private overBag = false
+  private backToGame() {
+    if (!this.playing || this.menuOpen) return
+    if (!isMobile && !this.inLobby && !this.control.survival.dead) this.control.control.lock()
+    boxity.screen('gameplay')
+  }
+  /** under the bag: the free items, the options and the way out (Boxity's menu has none of these) */
+  private videoBtn: HTMLButtonElement | null = null
+  private bagMenu() {
+    const add = (text: string, cls: string, run: () => void) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = cls
+      b.textContent = text
+      b.addEventListener('click', run)
+      this.inventoryScreen.menu.append(b)
+      return b
+    }
+    const over = (open: () => void) => {
+      this.overBag = true
+      this.closeScreens()
+      open()
+    }
+    this.videoBtn = add('FREE ITEMS', 'free', () =>
+      over(() => {
+        this.overBag = false
+        void this.openVideos()
+      })
+    )
+    add('OPTIONS', '', () => over(() => this.optionsScreen.open()))
+    add('LEAVE', 'out', () => {
+      this.overBag = true
+      this.closeScreens()
+      this.overBag = false
+      void this.exitSolo()
     })
-    if (!this.roomCode) return
-    this.invitePanel.open(boxity.inviteLink(this.roomCode, true))
-    boxity.screen('panel')
+  }
+  /** the items for videos (horror/videos.ts: loaded when first asked for) */
+  private videos: Videos | null = null
+  private videosCode: Promise<Videos> | null = null
+  private loadVideos() {
+    return (this.videosCode ??= import('../horror/videos').then(
+      m =>
+        (this.videos = new m.default({
+          toast: (text, ms) => this.toast(text, ms),
+          inWorld: () => this.playing && this.world.horror && !this.inLobby && !this.control.survival.dead,
+          solo: () => !!this.solo,
+          give: owed => this.network.sendVideos(owed),
+          opened: () => {
+            boxity.screen('panel')
+            if (!isMobile) this.control.control.unlock()
+          },
+          closed: () => this.backToGame()
+        })),
+      e => {
+        this.videosCode = null
+        throw e
+      }
+    ))
+  }
+  private async openVideos() {
+    try {
+      ;(await this.loadVideos()).open()
+    } catch {
+      this.toast('The list did not load: check your internet and try again')
+      this.backToGame()
+    }
   }
 
   private visitPanel: VisitPanel | null = null
@@ -1370,12 +1765,11 @@ export default class UI {
     this.busyEl.classList.add('hidden')
   }
 
-  /** the pause menu for the map played: Invite Friends in a room, Save and Exit in single player, the map's name */
+  /** the pause menu for the map played: Leave in a room, Save and Exit in single player, the map's name */
   private refreshRoomButtons() {
-    this.inviteBtn?.classList.toggle('hidden', !this.roomCode)
     if (this.exitBtn) {
-      this.exitBtn.textContent = 'Save and Exit'
-      this.exitBtn.classList.toggle('hidden', !this.solo)
+      this.exitBtn.textContent = this.solo ? 'Save and Exit' : 'Leave'
+      this.exitBtn.classList.toggle('hidden', !this.solo && (!HORROR || this.inLobby))
     }
     if (this.roomEl && this.roomEl.textContent !== this.roomName) this.roomEl.textContent = this.roomName
   }
@@ -1383,7 +1777,8 @@ export default class UI {
   // ------------------------------------------------------------ screens
 
   openInventory(size: 2 | 3) {
-    if (!this.playing) return
+    if (!this.playing || this.inLobby) return
+    this.videoBtn?.classList.toggle('hidden', !this.world.horror || !boxity.adsAvailable())
     this.inventoryScreen.open(size)
     boxity.screen('panel')
     !isMobile && this.control.control.unlock()
@@ -1423,6 +1818,9 @@ export default class UI {
       this.chestScreen.isOpen ||
       this.machineScreen.isOpen ||
       this.funnelScreen.isOpen ||
+      this.overBag ||
+      !!this.videos?.isOpen ||
+      !!this.horror?.isOpen ||
       !!this.visitPanel?.isOpen
     )
   }
@@ -1435,6 +1833,8 @@ export default class UI {
     this.chestScreen.close()
     this.machineScreen.close()
     this.funnelScreen.close()
+    this.horror?.close()
+    this.videos?.close()
     this.visitPanel?.hide()
   }
 
@@ -1489,14 +1889,19 @@ export default class UI {
     const b = this.control.body
     this.waypoints.setDeath(b.x, b.y, b.z)
     this.crossHair.classList.add('hidden')
+    this.world.died(true)
     this.hud.showDeath()
     !isMobile && this.control.control.unlock()
   }
 
   onRespawn() {
     // the room's spawn (the server picks it: network.onSpawnSpot)
-    const at = this.spawn
+    let at = this.spawn
+    // the horror: in their bed, if it still stands
+    const bed = this.world.horror ? this.bed : null
+    if (bed && isBed(this.terrain.getBlock(bed.x, bed.y, bed.z))) at = { x: bed.x + 0.5, y: bed.y + 0.6, z: bed.z + 0.5 }
     this.control.respawn(at.x, at.y, at.z)
+    this.world.died(false)
     this.crossHair.classList.remove('hidden')
     !isMobile && this.control.control.lock()
   }
@@ -1525,7 +1930,6 @@ export default class UI {
     }
 
     if (user) {
-      void boxity.getFriends().then(friends => console.log(`[bloxity] ${friends.length} friends`))
       void boxity.getGemsBalance().then(gems => {
         if (!this.badgeGems) return
         this.badgeGems.textContent = `${gems.toLocaleString()} gems`
@@ -1576,11 +1980,14 @@ export default class UI {
   }
 
   onPause = () => {
+    // in Boxity its own menu is the pause menu; the lobby goes on under it
+    const boxitys = boxity.showMenu()
+    if (boxitys && this.inLobby) return
     this.menuOpen = true
     // (a hint showing would lie over the menu's buttons; it is not brought back after)
     this.toastEl.classList.remove('show')
     this.toastUntil = 0
-    this.menu?.classList.remove('hidden')
+    this.menu?.classList.toggle('hidden', boxitys)
     this.crossHair.classList.add('hidden')
     // the island / Invite bar would lie over the menu's title (and, held upright, Boxity's badge); back on Resume
     this.isleBar.set(false)
@@ -1594,6 +2001,7 @@ export default class UI {
         void solo.save()
       }, 60)
     boxity.screen('menu')
+    if (boxitys) this.toast('Click the game to go on', 6000)
   }
 
   /** out of the map, or of the way into one: the world stopped, the play screens away */
@@ -1606,6 +2014,7 @@ export default class UI {
     this.stopRetry()
     this.hideBusy()
     this.world.local = false
+    this.lobby?.close()
     this.isleBar.setStatus('')
     this.enterScreen.hide()
     this.onceIn.length = 0
@@ -1618,6 +2027,7 @@ export default class UI {
     this.solo?.close()
     this.solo = null
     this.control.active = false
+    this.endHorror()
     this.world.stop()
     this.terrain.stop()
     this.playing = false
@@ -1626,7 +2036,6 @@ export default class UI {
     this.isleBar.set(false)
     this.roomCode = ''
     this.roomName = ''
-    this.isleBar.setInvite('')
     this.hotbar.setVisible(false)
     this.joystick.setVisible(false)
     this.hud.setVisible(false)
@@ -1639,6 +2048,7 @@ export default class UI {
     this.fps.update()
     if (this.going.on) this.checkGoing()
     else if (this.shift) this.checkShift()
+    if (this.party?.isOpen) this.control.held = true
     this.home.update(performance.now())
     // the effects list, four times a second (the DOM changes only when a second ticks)
     if (++this.effectsTimer >= 15) {

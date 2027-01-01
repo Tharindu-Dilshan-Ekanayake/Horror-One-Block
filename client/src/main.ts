@@ -42,7 +42,7 @@ import { frameClock, isMobile } from './utils'
 import { stepKindOf } from './audio/underfoot'
 import { supportBlock } from './control/physics'
 import { Color, Group, type BufferGeometry, type Mesh, type Object3D } from 'three'
-import { openedForRoom } from './ui/rooms'
+import { openedForRoom, wantsIsles } from './ui/rooms'
 
 // boot timeline (performance marks 'mb:*': read by the load-time test; a handful, once)
 performance.mark('mb:main')
@@ -50,7 +50,7 @@ performance.mark('mb:main')
 setBlockIconPainter(blockIcon)
 // the game opens in a room: the way in starts now, beside the engine's start (publicWay: which room has a free
 // island; not when an invite link or Boxity's Join button says which)
-warmJoin(!openedForRoom())
+warmJoin(!openedForRoom() && wantsIsles())
 
 // content is data (server/src/sim/content): every recipe, drop and item reference must resolve.
 // Checked in dev only (and by the server at every start): left out of the production bundle.
@@ -123,9 +123,11 @@ const network = new Network(scene, camera)
 // blocks, carts, items: the room's server keeps the rules, the browser shows them at once
 const world = new GameWorld(scene, camera, terrain, control, network)
 
-boxity.loadingStep('Finding your island...')
-bootStep('Finding your island...', 95)
+const finding = wantsIsles() ? 'Finding your island...' : 'Loading the island...'
+boxity.loadingStep(finding)
+bootStep(finding, 95)
 const ui = new UI(terrain, control, network, world, renderer)
+ui.scene = scene
 performance.mark('mb:ui')
 
 // the first-person hand: the avatar's own arm and the held item, drawn over the world
@@ -190,6 +192,7 @@ control.onDig = (x, y, z, id, nx, ny, nz) => particles.chips(x, y, z, id, nx, ny
 const beams = new Beams(scene, terrain)
 // Soaked Moss drips now and then (looks only: off with the particles); a drop that lands near plinks
 const drips = new Drips(terrain, particles, (x, y, z) => audio.playEffectAt('drip', x, y, z, 7))
+world.onOwnShot = () => hand.kick()
 world.onHitMob = (x, y, z, crit) => crit && particles.sparks(x, y, z)
 // creatures: hearts when in love, their sounds near the player
 world.renderer.onHearts = (x, y, z) => particles.hearts(x, y, z)
@@ -215,7 +218,34 @@ const SPELLS: Record<string, [string, number, boolean, EffectName | null]> = {
   // Thirsty Moss drinking (its drops below); Soaked Moss squeezed into a bucket (a spray, below), drying on heat
   soak: ['#5290ea', 0, false, 'slurp'],
   squeeze: ['#5290ea', 0, false, 'squeeze'],
-  steam: ['#e6ecf0', 16, false, 'steam']
+  steam: ['#e6ecf0', 16, false, 'steam'],
+  // the One Block horror (server/src/sim/horror.ts): claws over an edge, taken, free, thrown, knocked off...
+  claw: ['#cbbfae', 6, false, 'claw'],
+  screech: ['#1a1420', 10, true, 'screech'],
+  stare: ['#ffffff', 0, false, 'stare'],
+  mimic: ['#8a5a2a', 14, true, 'mimic'],
+  grab: ['#8a1210', 12, true, 'grab'],
+  free: ['#d8d0c8', 10, true, 'free'],
+  fling: ['#4a4048', 8, false, 'fling'],
+  knocked: ['#8a1210', 12, true, 'knocked'],
+  // an airdrop on its way, down, opened; a turret filled; a build kit put up
+  airdrop: ['#ffd23f', 0, true, 'horn'],
+  landed: ['#c98b52', 14, true, 'bonk'],
+  crate: ['#ffd23f', 18, true, 'craft'],
+  loaded: ['#ffd23f', 0, false, 'gun_ready'],
+  built: ['#d8c890', 16, true, 'craft'],
+  // the gun balloon: it is there, it burst; the Double shows itself
+  balloon: ['#e0342c', 0, false, 'xp'],
+  burst: ['#e0342c', 26, true, 'pop'],
+  double: ['#8a1210', 20, true, 'mimic'],
+  isle_pop: ['#ffffff', 0, false, 'pop'],
+  isle_phase: ['#ffd23f', 18, true, 'craft'],
+  isle_chest: ['#c98b52', 10, true, 'craft'],
+  isle_rare: ['#5aa8ff', 16, true, 'xp'],
+  isle_epic: ['#c56bff', 20, true, 'xp'],
+  isle_lucky: ['#ffd23f', 16, true, 'xp'],
+  isle_reward: ['#ffd23f', 12, true, 'craft'],
+  isle_warn: ['#c2262e', 8, false, 'whisper']
 }
 let poofAt = 0
 world.onSpell = (kind, x, y, z) => {
@@ -235,6 +265,49 @@ world.onSpell = (kind, x, y, z) => {
 const skyMood = { cinder: false, vision: false, dark: false, drift: false, cave: 0, tint: new Color(1, 1, 1), tintK: 0 }
 // how deep under rock the eye is (sky/index.ts: cave fog, a nearer far plane, no sky): measured 4x a second
 // from the height map (the eye 3+ blocks under the land's top over it and round it), eased
+/**
+ * The One Block horror's sky: the island's phase draws it towards its colour; a red or a pale blue moon over
+ * the nights that have one (sim/skyclock.ts moonOf). Looked at twice a second, eased every frame.
+ */
+const MOON = { '': new Color(1, 1, 1), blood: new Color(1, 0.22, 0.16), frost: new Color(0.62, 0.9, 1) }
+const MOON_SKY = { blood: new Color(0x5a0a0c), frost: new Color(0x1d3f58) }
+const phaseTint = new Color()
+let tintTo = 0
+const horrorSky = (delta: number) => {
+  // (behind the loading picture: at once)
+  const k = ui.enterScreen.covers ? 1 : Math.min(1, delta * 0.6)
+  skyMood.tint.lerp(phaseTint, k)
+  skyMood.tintK += ((world.horror || ui.inLobby ? tintTo : 0) - skyMood.tintK) * k
+  if (skyMood.tintK < 0.001) skyMood.tintK = 0
+  sky.moonMaterial.color.lerp(MOON[world.horror && ui.horror ? ui.horror.moon : ''], k)
+}
+/** the phase's colour and what drifts down in it (a frost moon: snow) */
+const phaseLook = () => {
+  const fall = weather.isle
+  if (ui.inLobby) {
+    // dusk on the plaza, a little snow
+    phaseTint.set('#b0545e')
+    tintTo = 0.42
+    fall.color.set('#ffffff')
+    fall.amount = 0.3
+    fall.dry = false
+    return
+  }
+  if (!world.horror) {
+    fall.amount = 0
+    fall.dry = false
+    return
+  }
+  const look = ui.phaseLook
+  const moon = ui.horror?.moon ?? ''
+  if (moon) phaseTint.copy(MOON_SKY[moon])
+  else phaseTint.set(look?.tint ?? '#2a2230')
+  // (a night takes only a part of a tint: sky/index.ts)
+  tintTo = moon ? 1.4 : (look?.k ?? 0.15)
+  fall.color.set(moon === 'frost' ? '#ffffff' : (look?.flakes ?? '#ffffff'))
+  fall.amount = moon === 'frost' ? 0.7 : (look?.amount ?? 0)
+  fall.dry = moon === 'frost' || !!look?.dry
+}
 let caveTarget = 0
 let caveTimer = 0
 const CAVE_SAMPLES = [0, 0, 4, 0, -4, 0, 0, 4, 0, -4]
@@ -367,6 +440,8 @@ const warmObjects = () => {
   hand.setWarm(true)
   // (boats: the one creature-like thing on the islands; carts share its shader)
   world.renderer.prepare(MobType.boat)
+  // (and one that glows, a shader of its own: the first monster of the first night held the game up)
+  world.renderer.prepare(MobType.crawler)
   const list: Object3D[] = []
   scene.traverse(o => {
     if ((o as Mesh).material) list.push(o)
@@ -380,6 +455,13 @@ const warmObjects = () => {
     warmKits.add(o)
   }
   return list
+}
+/** what is drawn from one mesh whenever it is needed (shots, long hands, crumbs): in that frame too, one of each, of no size */
+const warmPools = (on: boolean) => {
+  world.shots.warm(on)
+  world.renderer.arms.warm(on)
+  particles.mesh.count = on ? 1 : 0
+  particles.mesh.visible = on
 }
 /** after a frame with them in it */
 const dropWarmKits = () => {
@@ -509,14 +591,16 @@ const eventFogColor = new Color()
 const eventTint = new Color()
 /** where an event holds the sky (time of day, s): the sun on the horizon at dusk, midnight */
 const EVENT_HOURS: Record<string, number> = { sunset: SUN_SETS, night: MIDNIGHT }
-let eventHour: number | null = null
+let eventHourNow: number | null = null
+/** the lobby's hour, always */
+const DUSK = SUN_SETS - 8
 const applyKnobs = (v: KnobValues) => {
   setSkyColor(skyEvent, knobTurned(v, 'skyColor') ? eventSkyColor.set(knobString(v, 'skyColor')) : null)
   skyEvent.fog = knobTurned(v, 'fogColor') ? eventFogColor.set(knobString(v, 'fogColor')) : null
   skyEvent.tint = knobTurned(v, 'lightTint') ? eventTint.set(knobString(v, 'lightTint')) : null
   skyEvent.fogDensity = knobNumber(v, 'fogDensity')
   skyEvent.light = knobNumber(v, 'lightIntensity')
-  eventHour = EVENT_HOURS[knobString(v, 'timeOfDay')] ?? null
+  eventHourNow = EVENT_HOURS[knobString(v, 'timeOfDay')] ?? null
   weather.event = knobString(v, 'weather') as EventWeather
   const r = control.rules
   r.moveSpeed = knobNumber(v, 'moveSpeed')
@@ -536,6 +620,7 @@ let shownHour: number | null = null
 let skyLocal = false
 let skyLast = 0
 const easeEventHour = (realTime: number, delta: number, snap: boolean) => {
+  const eventHour = ui.inLobby ? DUSK : eventHourNow
   const real = timeOfDay(realTime)
   if (shownHour === null) {
     if (eventHour === null) return (skyEvent.tod = null)
@@ -598,6 +683,8 @@ let lastTick = 0
   frameClock.now = now
 
   control.update(now)
+  // (the lobby: seen from behind)
+  ui.lobby?.update(now, delta)
   terrain.update()
   network.update()
   world.update(delta)
@@ -620,12 +707,14 @@ let lastTick = 0
   }
   if (skyLocal) skyLast = timeOfDay(world.skyTime)
   easeEventHour(world.skyTime, delta, !ui.playing || ui.enterScreen.covers)
+  horrorSky(delta)
   weather.light = 0.3 + 0.7 * sky.daylight
   weather.update(delta, now, world.time, terrain.world, ui.playing && terrain.active, eye === 'air')
   // (the sky's clock: day and night come round on their own; a night slept through moves it apart from the world's time)
   sky.update(world.skyTime, terrain.radius, eye, skyMood, weather.sky, skyEvent)
+  ui.horror?.update(now, delta, sky.background)
   world.renderer.entityLight = Math.max(0.2, sky.ambient.intensity + sky.sunLight.intensity)
-  halos.update(camera.position, terrainUniforms.uNight.value as number, ui.playing && quality.get().name !== 'LOW', now / 1000)
+  halos.update(camera.position, (terrainUniforms.uNight.value * terrainUniforms.uLamp.value) as number, ui.playing && quality.get().name !== 'LOW', now / 1000)
   const isles = ui.playing && terrain.islands
   sea.update(isles, control.eyeInWater)
   boards.update(isles, now, sky.daylight)
@@ -635,17 +724,19 @@ let lastTick = 0
   ui.update()
 
   particles.update(delta)
+  world.shots.update(delta)
   drips.update(delta, camera.position.x, camera.position.y, camera.position.z, ui.playing && terrain.active)
   beams.update(delta, camera.position.x, camera.position.z)
   audio.setPlaying(ui.playing && !control.survival.dead)
   if ((placeTimer -= delta) <= 0) {
     placeTimer = 0.5
     updatePlace()
+    phaseLook()
   }
 
   // lights carried in hands: your own (a little below the eye, where the hand is), then other players'
   beginHeldLights(delta, quality.get().name === 'LOW' ? 1 : 4)
-  if (ui.playing && !control.survival.dead) {
+  if (ui.playing && !ui.inLobby && !control.survival.dead) {
     const glow = Math.max(heldGlow(control.inventory.held?.id), heldGlow(control.inventory.offhand?.id))
     if (glow) addHeldLight(camera.position.x, camera.position.y - 0.45, camera.position.z, glow)
   }
@@ -655,15 +746,15 @@ let lastTick = 0
   const b = control.body
   const screenOpen = ui.anyScreenOpen()
   // (in a boat the hands are on the oars)
-  handState.visible = ui.playing && !control.survival.dead && !screenOpen && !control.riding?.boat
+  handState.visible = ui.playing && (!ui.inLobby || ui.lobby!.firing) && !control.survival.dead && !screenOpen && !control.riding?.boat
   handState.heldId = control.inventory.held?.id ?? null
   handState.mining = control.mining
   handState.speed = Math.hypot(b.vx, b.vz)
   handState.onGround = b.onGround
   handState.yaw = camera.rotation.y
   handState.pitch = camera.rotation.x
-  handState.use = control.using
-  handState.useTime = control.useTime
+  handState.use = control.gun.reloading ? 'reload' : control.using
+  handState.useTime = control.gun.reloading ? control.gun.progress * control.gun.reloadTime : control.useTime
   handState.draw = control.bowDraw
   handState.offId = control.inventory.offhand?.id ?? null
   hand.update(delta, handState)
@@ -675,7 +766,8 @@ let lastTick = 0
     (control.using === 'eat' ? ACT_EAT : 0) |
     (control.using === 'bow' ? ACT_BOW : 0) |
     (control.using === 'shield' ? ACT_GUARD : 0) |
-    (control.sitting || control.riding?.boat ? ACT_SIT : 0) |
+    // (dragged along the ground: sitting, the legs out before them)
+    (control.sitting || control.riding?.boat || (control.captive && control.captive.eye < 1) ? ACT_SIT : 0) |
     (control.survival.hurtFlash ? ACT_HURT : 0)
 
   renderer.info.reset()
@@ -684,8 +776,13 @@ let lastTick = 0
   // the hand is drawn in the same pass, last (one render call a frame)
   hand.prepare()
   if (!noWorld) {
+    const warming = !!warmKits.parent
+    if (warming) warmPools(true)
     renderer.render(scene, camera)
-    if (warmKits.parent) dropWarmKits()
+    if (warming) {
+      warmPools(false)
+      dropWarmKits()
+    }
   }
   if (ui.playing) network.remotePlayers.drawn(renderer.info.render.calls, renderer.info.render.triangles)
   guardTriangles(delta)
@@ -707,8 +804,9 @@ let lastTick = 0
     // in the menus (pause) and screens (the inventory); in play only when a frame leaves plenty of idle
     // time on a computer above LOW: one model or a few icons take longer than a frame on a slow phone (with
     // 1500+ items the warming went on for most of a minute of play there, 2026-12-16)
+    // (the horror's bag draws the few it shows itself: 3 ms of each of a phone's frames went to the others there)
     const mayWarm = (idle?: IdleDeadline) =>
-      !ui.playing || ui.menuOpen || ui.anyScreenOpen() || (quality.get().name !== 'LOW' && !!idle && !idle.didTimeout && idle.timeRemaining() >= 10)
+      !ui.playing || ui.menuOpen || (ui.anyScreenOpen() && !ui.inventoryScreen.root.matches('.quick:not(.hidden)')) || (quality.get().name !== 'LOW' && !!idle && !idle.didTimeout && idle.timeRemaining() >= 10)
     // the shaders, one new program per task from now: the entering screen waits for them
     // (the land comes from the worker meanwhile), a room entered later finishes the rest at once
     setTimeout(warmShadersSoon, 0)

@@ -3,8 +3,10 @@ import type { SoundGroup } from '../../../server/src/sim/blocks.ts'
 import { isMobile } from '../utils'
 import { Ambient, type Place } from './ambient'
 import { EFFECT_NAMES, makeEffect, type EffectName } from './effects'
+import type { HauntName } from './haunts'
 import { Music } from './music'
 import { STEP_KINDS, VARIANTS, makeBreak, makeHit, makeStep } from './sfx'
+import { stepKindOf } from './underfoot'
 import SynthWorker from './synth.worker?worker'
 import type { SynthJob, SynthRequest, SynthResult } from './synth.worker'
 
@@ -105,16 +107,44 @@ const EFFECT_VOLUME: Record<EffectName, number> = {
   whoop: 0.11,
   bonk: 0.17,
   bloop: 0.13,
+  // the horror
+  claw: 0.3,
+  screech: 0.26,
+  stare: 0.24,
+  mimic: 0.34,
+  grab: 0.4,
+  free: 0.26,
+  fling: 0.3,
+  knocked: 0.28,
+  gasp: 0.24,
+  whisper: 0.2,
+  thump: 0.3,
+  nightfall: 0.3,
+  dawn: 0.2,
+  gun_pistol: 0.24,
+  gun_light: 0.17,
+  gun_shotgun: 0.32,
+  gun_rifle: 0.22,
+  gun_sniper: 0.34,
+  gun_ray: 0.2,
+  gun_flame: 0.16,
+  gun_empty: 0.2,
+  gun_reload: 0.22,
+  gun_ready: 0.2,
+  roll: 0.14,
+  lucky: 0.24
 }
 /** each creature's sound (by mob type); a hurt one sounds the same, higher */
-const MOB_SOUND: Record<number, EffectName> = { 0: 'groan', 1: 'rattle', 2: 'squelch', 3: 'moo', 4: 'oink', 5: 'baa', 6: 'cluck', 7: 'snort', 8: 'bark', 33: 'neigh', 34: 'meow', 9: 'chitter', 10: 'squelch', 11: 'squelch', 12: 'groan', 13: 'rattle', 14: 'crackle', 15: 'wail', 16: 'squelch', 17: 'squelch', 18: 'groan', 19: 'hmm', 20: 'groan', 21: 'grunt', 22: 'grunt', 23: 'grunt', 24: 'cackle', 25: 'roar', 26: 'hmm', 30: 'blink', 31: 'roar', 32: 'groan' }
+const MOB_SOUND: Record<number, EffectName> = { 0: 'groan', 1: 'rattle', 2: 'squelch', 3: 'moo', 4: 'oink', 5: 'baa', 6: 'cluck', 7: 'snort', 8: 'bark', 33: 'neigh', 34: 'meow', 9: 'chitter', 10: 'squelch', 11: 'squelch', 12: 'groan', 13: 'rattle', 14: 'crackle', 15: 'wail', 16: 'squelch', 17: 'squelch', 18: 'groan', 19: 'hmm', 20: 'groan', 21: 'grunt', 22: 'grunt', 23: 'grunt', 24: 'cackle', 25: 'roar', 26: 'hmm', 30: 'blink', 31: 'roar', 32: 'groan', 36: 'gasp', 37: 'whisper', 38: 'wail', 40: 'whisper' }
 /** creature sounds fade out over this distance (blocks) */
 const MOB_HEARING = 18
 // scratch
 const earPos = new THREE.Vector3()
 
 /** creature sounds (a third copy each: several creatures may call at once) */
-const MOB_SOUNDS = new Set<EffectName>(['moo', 'oink', 'baa', 'cluck', 'snort', 'neigh', 'bark', 'meow', 'growl', 'groan', 'rattle', 'hiss', 'chitter', 'squelch', 'crackle', 'wail', 'hmm', 'grunt', 'cackle', 'roar'])
+const MOB_SOUNDS = new Set<EffectName>(['moo', 'oink', 'baa', 'cluck', 'snort', 'neigh', 'bark', 'meow', 'growl', 'groan', 'rattle', 'hiss', 'chitter', 'squelch', 'crackle', 'wail', 'hmm', 'grunt', 'cackle', 'roar', 'gasp', 'whisper', 'claw'])
+/** guns that fire faster than their sound ends: more copies of it */
+const FAST_SOUNDS = new Set<EffectName>(['gun_pistol', 'gun_light', 'gun_rifle', 'gun_ray', 'gun_flame', 'roll'])
 
 export default class Audio {
   constructor(camera: THREE.PerspectiveCamera) {
@@ -168,7 +198,7 @@ export default class Audio {
     this.breakBuffers = STEP_KINDS.map(() => [])
     this.stepBuffers = STEP_KINDS.map(() => [])
     const installEffect = (name: EffectName, buffer: AudioBuffer) => {
-      this.effects[name] = (MOB_SOUNDS.has(name) ? [0, 1, 2] : [0, 1]).map(() => {
+      this.effects[name] = (FAST_SOUNDS.has(name) ? [0, 1, 2, 3, 4] : MOB_SOUNDS.has(name) ? [0, 1, 2] : [0, 1]).map(() => {
         const a = route(new THREE.Audio(listener))
         a.setBuffer(buffer)
         a.setVolume(EFFECT_VOLUME[name])
@@ -185,7 +215,7 @@ export default class Audio {
       if (job.kind === 'hit') this.hitBuffers[STEP_KINDS.indexOf(job.material)].push(buffer)
       else if (job.kind === 'break') this.breakBuffers[STEP_KINDS.indexOf(job.material)].push(buffer)
       else if (job.kind === 'step') this.stepBuffers[STEP_KINDS.indexOf(job.material)].push(buffer)
-      else installEffect(job.name, buffer)
+      else if (job.kind === 'effect') installEffect(job.name, buffer)
     }
     const ctx = listener.context
     let worker: Worker | null = null
@@ -218,16 +248,20 @@ export default class Audio {
               ? makeBreak(ctx, job.material, job.variant)
               : job.kind === 'step'
                 ? makeStep(ctx, job.material, job.variant)
-                : makeEffect(ctx, job.name)
+                : makeEffect(ctx, (job as { name: EffectName }).name)
         )
         idle(() => next(i + 1))
       }
       idle(() => next(0))
     }
+    // (the table of what the ground sounds like, before the first step)
+    setTimeout(() => stepKindOf(0), 0)
     // what was set before it existed
     this.sfx.gain.value = this.effectsVolume
     this.applyMaster()
     if (this.place) this.ambient.setPlace(this.place, this.light)
+    this.ambient.setDread(this.dread)
+    if (this.hauntNames) this.loadHaunts(this.hauntNames)
     this.syncBgm()
   }
 
@@ -272,10 +306,21 @@ export default class Audio {
     const inGame = this.playing && (isMobile || !!document.pointerLockElement)
     const ctx = this.listener.context
     if (inGame && !this.muted && ctx.state === 'suspended') void ctx.resume()
-    if (inGame && !this.disabled && !this.muted) this.music.start()
+    if (inGame && !this.disabled && !this.muted && this.dread < 0) this.music.start()
     else this.music.stop()
     if (inGame && !this.muted) this.ambient.start()
     else this.ambient.stop()
+  }
+
+  /** the horror world's fear, 0 (a safe day) .. 1 (a night, somebody taken); -1: not a horror world (its happy music plays) */
+  private dread = -1
+  setDread(v: number) {
+    if (v === this.dread) return
+    const was = this.dread
+    this.dread = v
+    if (!this.ready) return
+    this.ambient.setDread(v)
+    if (was < 0 !== v < 0) this.syncBgm()
   }
 
   /** in a world or in the menus (the UI tells it) */
@@ -479,5 +524,66 @@ export default class Audio {
     if (!sound) return
     sound.detune = detune
     sound.play()
+  }
+
+  // ------------------------------------------------------------ a horror world's own sounds (haunts.ts)
+
+  private haunts = new Map<HauntName, AudioBuffer>()
+  private hauntNames: readonly HauntName[] | null = null
+  private hauntWorker: Worker | null = null
+
+  /** make them, in the sound worker (again nothing while they are there); before the first tap: as soon as there is sound */
+  loadHaunts(names: readonly HauntName[]) {
+    this.hauntNames = names
+    if (!this.ready || this.hauntWorker || this.haunts.size) return
+    const ctx = this.listener.context
+    try {
+      const worker = (this.hauntWorker = new SynthWorker())
+      worker.onmessage = (e: MessageEvent<SynthResult>) => {
+        const buffer = ctx.createBuffer(1, e.data.samples.length, e.data.rate)
+        buffer.copyToChannel(e.data.samples, 0)
+        this.haunts.set(names[e.data.id], buffer)
+        if (e.data.id === names.length - 1) this.endHauntWorker()
+      }
+      worker.postMessage({ sampleRate: ctx.sampleRate, jobs: names.map((name, id) => ({ id, kind: 'haunt', name })) } satisfies SynthRequest)
+    } catch {
+      // no workers: a world without them (every warning has a sound of its own in effects.ts)
+      this.hauntWorker = null
+    }
+  }
+  private endHauntWorker() {
+    this.hauntWorker?.terminate()
+    this.hauntWorker = null
+  }
+  /** the world was left: their memory is given back */
+  dropHaunts() {
+    this.hauntNames = null
+    this.endHauntWorker()
+    this.haunts.clear()
+  }
+
+  /**
+   * Play one: how loud, from which side (-1 left .. 1 right), and how much of its height gets through (Hz: a low
+   * number is far away, or behind a wall). Made anew each time and gone when it ends; one every few seconds at most.
+   */
+  haunt(name: HauntName, volume: number, side = 0, height = 9000, rate = 1) {
+    const buffer = this.haunts.get(name)
+    if (!buffer || this.muted || !this.playing) return
+    const ctx = this.listener.context
+    const src = ctx.createBufferSource()
+    src.buffer = buffer
+    src.playbackRate.value = rate
+    const gain = ctx.createGain()
+    gain.gain.value = volume
+    const low = ctx.createBiquadFilter()
+    low.type = 'lowpass'
+    low.frequency.value = height
+    src.connect(low).connect(gain)
+    if (ctx.createStereoPanner) {
+      const pan = ctx.createStereoPanner()
+      pan.pan.value = Math.max(-1, Math.min(1, side))
+      gain.connect(pan).connect(this.sfx)
+    } else gain.connect(this.sfx)
+    src.start()
   }
 }

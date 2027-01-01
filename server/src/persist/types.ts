@@ -8,6 +8,7 @@
 import type { FurnaceData } from '../sim/furnace.ts'
 import type { Waypoint } from '../sim/waypoints.ts'
 import type { SavedMob } from '../sim/mobs.ts'
+import type { VideoProgress } from '../sim/content/data/videos.ts'
 import { difficultyOf, type Difficulty } from '../sim/difficulty.ts'
 
 export type WorldRecord = {
@@ -265,6 +266,16 @@ export interface Store {
   friendUse(key: string, code: string, reward: number, maxFriends: number): Promise<FriendUse>
   /** jade owed and not handed out yet, marked handed out now (0: none) */
   friendClaim(key: string): Promise<number>
+  /** videos watched towards each item, and the items earned but not handed out yet (sim/content/data/videos.ts) */
+  videoState(key: string): Promise<VideoProgress>
+  /** one more video for an item that takes `videos`: with the last one it is owed and its count starts again, in one step */
+  videoAdd(key: string, id: string, videos: number): Promise<VideoProgress & { won: boolean }>
+  /** the items owed, marked handed out now */
+  videoTake(key: string): Promise<Record<string, number>>
+  /** hand-out failed: owed again */
+  videoOwe(key: string, owed: Record<string, number>): Promise<void>
+  /** a guest who signed in: what they earned goes to the account */
+  videoMove(from: string, to: string): Promise<void>
   /** players connected to multiplayer worlds right now (each room's own count, while its lease holds) */
   playersInWorlds(now: number): Promise<number>
   /** an account's single player worlds (no data; deleted ones too, marked), most recently played first */

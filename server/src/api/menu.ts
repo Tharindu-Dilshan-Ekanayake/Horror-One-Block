@@ -27,6 +27,7 @@ import { createEndpoint } from 'colyseus'
 import { deviceGuestKey, verifyGameTokenCached } from '../bloxity/auth.ts'
 import { DEFAULT_WORLD, getStore, newInviteCode, worldDifficultyOf, worldModeOf, WORLD_ID_RE, type PlayerWorldPatch, type WorldSummary } from '../persist/index.ts'
 import { GEN_ISLES, GEN_LATEST, GEN_VOID } from '../sim/worldgen.ts'
+import { ISLE_SLOTS } from '../sim/oneblock.ts'
 import { ROOM_SEATS } from '../sim/plots.ts'
 import { START_TIME } from '../sim/time.ts'
 import {
@@ -194,6 +195,22 @@ const updateMyWorld = createEndpoint('/api/me/world', { method: 'POST' }, async 
   }
 })
 
+/**
+ * The way into a room Boxity's Invite sent a friend to (?roomId=). A private one is in no list, so its world and
+ * code are told to whoever knows its room id: only those who are in it, and the friends they invite.
+ */
+const roomWay = createEndpoint('/api/rooms/way', { method: 'POST' }, async ctx => {
+  const id = ((ctx as Ctx).body as { roomId?: unknown } | undefined)?.roomId
+  if (typeof id !== 'string' || !ROOM_ID_RE.test(id) || !allow(`way:${id}`)) return json(404, { error: 'no such room' })
+  try {
+    const w = (await (await getStore()).worldsOfRooms([id])).get(id)
+    return w ? json(200, { worldId: w.worldId, invite: w.private ? w.inviteCode : '' }) : json(404, { error: 'no such room' })
+  } catch (e) {
+    console.warn('[menu] room way failed:', (e as Error).message)
+    return json(503, { error: 'worlds unavailable' })
+  }
+})
+
 const roomWorlds = createEndpoint('/api/rooms/worlds', { method: 'GET' }, async ctx => {
   const key = await account(ctx as Ctx)
   if (typeof key !== 'string') return key
@@ -245,9 +262,9 @@ const oneBlockHome = async (store: MenuStore, keys: (string | null)[], hint: str
 /** Quick Play's pick: the busiest active world of `mode` with a free public seat and no queue, or { create: true } */
 const busiest = async (store: MenuStore, mode: ReturnType<typeof worldModeOf>, exclude: Set<string>) => {
   const now = Date.now()
-  // the pixel islands: ROOM_SEATS seats a room (an island each), none reserved
-  const seats = mode === 'plots' ? ROOM_SEATS : PUBLIC_SEATS
-  const max = mode === 'plots' ? ROOM_SEATS : MAX_ONLINE
+  // the pixel islands: ROOM_SEATS seats a room (an island each); One Block: ISLE_SLOTS (a block each); none reserved
+  const seats = mode === 'plots' ? ROOM_SEATS : mode === 'oneblock' ? ISLE_SLOTS : PUBLIC_SEATS
+  const max = mode === 'plots' ? ROOM_SEATS : mode === 'oneblock' ? ISLE_SLOTS : MAX_ONLINE
   // active worlds with a free public seat; a world with a queue is full for newcomers
   const open = (await store.activeWorlds(now - ACTIVE_MS, ACTIVE_SCAN)).filter(w => !w.private && w.mode === mode && !exclude.has(w.worldId) && w.online < seats)
   const queues = open.length ? await store.queueCounts(open.map(w => w.worldId), now) : new Map<string, number>()
@@ -278,7 +295,7 @@ const quickPlayOneBlock = createEndpoint('/api/quickplay/oneblock', { method: 'P
     const store = await getStore()
     const guest = deviceGuestKey(body.guestKey)
     const home = await oneBlockHome(store, [await maybeAccount(ctx as Ctx), guest && allow(guest) ? guest : null], typeof body.home === 'string' ? body.home : undefined, exclude)
-    if (home) return json(200, { maxOnline: MAX_ONLINE, publicSeats: PUBLIC_SEATS, ...publicWorld(home), home: true })
+    if (home) return json(200, { maxOnline: ISLE_SLOTS, publicSeats: ISLE_SLOTS, ...publicWorld(home), home: true })
     return json(200, await busiest(store, 'oneblock', exclude))
   } catch (e) {
     console.warn('[menu] One Block quick play failed:', (e as Error).message)
@@ -421,4 +438,4 @@ const reserve = createEndpoint('/api/worlds/reserve', { method: 'POST' }, async 
   }
 })
 
-export const menuEndpoints = { browse, info, myWorlds, updateMyWorld, roomWorlds, quickPlay, quickPlayOneBlock, queueJoin, queueLeave, reserve }
+export const menuEndpoints = { browse, info, myWorlds, updateMyWorld, roomWay, roomWorlds, quickPlay, quickPlayOneBlock, queueJoin, queueLeave, reserve }

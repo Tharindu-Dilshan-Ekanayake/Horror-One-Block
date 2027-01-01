@@ -28,7 +28,7 @@ export const BLOXITY_STATIC_URL = trim(
 )
 
 /** Slug this game is registered under on bloxity.io (keep in sync with the client). */
-export const BLOXITY_GAME_SLUG = process.env.BLOXITY_GAME_SLUG || process.env.BLOXITY_GAME_ID || 'build-your-pixel-island'
+export const BLOXITY_GAME_SLUG = process.env.BLOXITY_GAME_SLUG || process.env.BLOXITY_GAME_ID || 'horror-one-block'
 
 /** Shared secret Boxity sends in x-legion-webhook-secret (optional). */
 export const BLOXITY_WEBHOOK_SECRET = process.env.BLOXITY_WEBHOOK_SECRET || ''

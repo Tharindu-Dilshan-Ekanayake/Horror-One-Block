@@ -505,6 +505,98 @@ const revenant: Painter = (part, face, x, y, w) => {
   return noisy([52, 44, 40], x, y, 1605 + part, 0.25)
 }
 
+// ---- the One Block horror's own
+/** the Pale Crawler: skin like wet paper over bones, two pin-prick eyes in dark pits, a mouth that is mostly teeth */
+const crawler: Painter = (part, face, x, y, w, h) => {
+  const skin: Rgb = [206, 200, 190]
+  if (part === 0) {
+    if (face === 'front') {
+      if (y >= 2 && y <= 4 && (x <= 2 || x >= 4)) return y === 3 && (x === 1 || x === 5) ? [255, 255, 255] : [16, 10, 12]
+      if (y === h - 1) return x % 2 ? [236, 226, 196] : [70, 10, 14]
+    }
+    return hash(x, y, 1701) > 0.9 ? noisy([170, 130, 130], x, y, 1702) : noisy(skin, x, y, 1703, 0.14)
+  }
+  if (part === 1) return face === 'top' ? (x === 0 || x === w - 1 || y === h - 1 ? [236, 226, 196] : [96, 12, 18]) : face === 'front' && y === 0 ? (x % 2 ? [236, 226, 196] : [70, 10, 14]) : noisy(shade(skin, 0.85), x, y, 1704)
+  if (part === 2) return (face === 'front' || face === 'back') && y > 2 && y < h - 3 && y % 3 === 0 ? noisy([118, 106, 102], x, y, 1705) : noisy(shade(skin, 0.94), x, y, 1706, 0.16)
+  if (part === 3) return y % 3 === 1 ? [92, 80, 80] : noisy([222, 214, 200], x, y, 1707)
+  // hands and feet black with old blood
+  return y >= h - 5 ? (y >= h - 2 ? [24, 12, 14] : noisy([88, 30, 32], x, y, 1708)) : noisy(shade(skin, 0.9), x, y, 1709, 0.16)
+}
+/** the Watcher: bark black, a white mask without a mouth, two round white eyes */
+const watcher: Painter = (part, face, x, y, w) => {
+  const dark: Rgb = [18, 15, 17]
+  if (part === 0) {
+    if (face !== 'front') return noisy([30, 25, 28], x, y, 1721)
+    if ((y === 3 || y === 4) && (x === 1 || x === w - 2)) return [255, 255, 255]
+    if (y >= 2 && y <= 5 && (x <= 2 || x >= w - 3)) return [8, 6, 8]
+    return noisy([196, 190, 180], x, y, 1722, 0.2)
+  }
+  if (part >= 1 && part <= 4) return noisy([58, 48, 42], x, y, 1723)
+  if (part === 5) return (face === 'front' || face === 'back') && y > 1 && y < 11 && y % 2 === 0 && x > 0 && x < w - 1 ? noisy([74, 66, 64], x, y, 1724) : noisy(dark, x, y, 1725, 0.4)
+  return noisy(dark, x, y, 1726, 0.5)
+}
+/** the Shroud: a torn grey cloak (its hem in rags: see-through), two red lights in an empty hood */
+const shroud: Painter = (part, face, x, y, w, h) => {
+  const cloth: Rgb = [44, 42, 52]
+  if (part === 0) {
+    if (face === 'front') {
+      if (y === 4 && (x === 2 || x === 5)) return [255, 70, 50]
+      if (x > 0 && x < w - 1 && y > 0) return [6, 4, 8]
+    }
+    return noisy(cloth, x, y, 1731, 0.2)
+  }
+  if (part === 1) return y > 3 && hash(x, y >> 1, 1732) > 0.93 ? null : noisy(shade(cloth, 1 - y * 0.02), x, y, 1733, 0.25)
+  if (part === 2) return face === 'bottom' || (face !== 'top' && y > 2 + hash(x, face === 'front' ? 1 : 2, 1734) * (h - 3)) ? null : noisy(shade(cloth, 0.75), x, y, 1735, 0.25)
+  return y >= h - 4 ? noisy([214, 208, 196], x, y, 1736) : noisy(shade(cloth, 0.8), x, y, 1737)
+}
+/** the Double: skin, brown hair, a dark shirt, blue trousers, a friendly face */
+const double: Painter = (part, face, x, y, w, h) => {
+  const skin: Rgb = [226, 178, 138]
+  if (part === 0) {
+    if (face === 'top' || (face !== 'bottom' && y < (face === 'front' ? 2 : 4))) return noisy([86, 54, 32], x, y, 1761, 0.16)
+    if (face === 'front') {
+      if ((y === 3 || y === 4) && (x === 2 || x === w - 3)) return [26, 20, 22]
+      if (y === 6 && x > 1 && x < w - 2) return [128, 62, 50]
+    }
+    return noisy(skin, x, y, 1762, 0.05)
+  }
+  if (part === 1) return y >= h - 1 && face !== 'top' ? [44, 34, 28] : noisy([34, 62, 66], x, y, 1763, 0.1)
+  if (part <= 3) return face === 'top' || y < 4 ? noisy([34, 62, 66], x, y, 1764, 0.1) : noisy(skin, x, y, 1765, 0.05)
+  return y >= h - 2 ? noisy([48, 44, 48], x, y, 1766) : noisy([40, 76, 158], x, y, 1767, 0.1)
+}
+/** what it is: the same clothes, wet with blood, no eyes, a mouth from ear to ear */
+const doubleAwake: Painter = (part, face, x, y, w, h) => {
+  const skin: Rgb = [196, 176, 164]
+  if (part === 0) {
+    if (face === 'front') {
+      if (y >= 2 && y <= 4 && (x <= 2 || x >= w - 3)) return y === 3 && (x === 1 || x === w - 2) ? [255, 60, 40] : [8, 4, 6]
+      if (y >= 5) return y === 5 || y === h - 1 ? (x % 2 ? [240, 228, 204] : [60, 6, 10]) : [40, 2, 6]
+    }
+    if (face === 'top' || (face !== 'bottom' && face !== 'front' && y < 4)) return hash(x, y, 1771) > 0.7 ? noisy(skin, x, y, 1772) : noisy([50, 32, 22], x, y, 1773, 0.2)
+    return noisy(skin, x, y, 1774, 0.16)
+  }
+  if (part === 1) return hash(x >> 1, y >> 1, 1775) > 0.72 ? noisy([112, 14, 16], x, y, 1776) : noisy([24, 42, 44], x, y, 1777, 0.2)
+  if (part <= 3) return y >= h - 5 ? (y >= h - 2 ? [22, 8, 10] : noisy([112, 14, 16], x, y, 1778)) : y < 4 ? noisy([24, 42, 44], x, y, 1779, 0.2) : noisy(skin, x, y, 1780, 0.16)
+  return hash(x, y >> 1, 1781) > 0.85 ? noisy([90, 14, 18], x, y, 1782) : noisy([28, 50, 100], x, y, 1783, 0.18)
+}
+/** the Mimic: a chest's planks; the inside of its mouth, teeth and tongue once it is awake */
+const mimic: Painter = (part, face, x, y, w, h) => {
+  if (part <= 1) {
+    if (part === 0 && face === 'top') return noisy([84, 12, 18], x, y, 1741, 0.3)
+    if (part === 1 && face === 'bottom') return noisy([110, 18, 24], x, y, 1742, 0.3)
+    if (x === 0 || x === w - 1 || y === 0 || y === h - 1) return noisy([74, 48, 22], x, y, 1743)
+    return y % 4 === 3 ? [112, 74, 34] : noisy([158, 108, 52], x, y, 1744, 0.16)
+  }
+  if (part === 2) return [186, 188, 192]
+  if (part === 3 || part === 4) {
+    if (face !== 'front' && face !== 'back') return null
+    const up = part === 3 ? h - 1 - y : y
+    return x % 3 === 1 || (up < 2 && x % 3 !== 0) || up === 0 ? noisy([238, 230, 206], x, y, 1745, 0.08) : null
+  }
+  if (part === 5) return noisy([196, 60, 74], x, y, 1746, 0.2)
+  return noisy([60, 38, 20], x, y, 1747)
+}
+
 /** horse coats (sim/mobs.ts HORSE_COATS): body, mane and tail, lower legs; a pattern on some */
 type Coat = { coat: Rgb; mane: Rgb; legs?: Rgb; pattern?: 'dapple' | 'stripe' | 'pinto' | 'blaze' }
 const HORSE_COATS: Coat[] = [
@@ -666,7 +758,13 @@ const PAINTERS: Record<string, Painter> = {
   35: boat,
   30: voidstalker,
   31: wyrm,
-  32: revenant
+  32: revenant,
+  36: crawler,
+  37: watcher,
+  38: shroud,
+  39: mimic,
+  40: double,
+  '40a': doubleAwake
 }
 
 /** one canvas per material, the parts' faces painted into their UV rectangles (`variants` skins in `rows` rows) */

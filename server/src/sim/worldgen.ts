@@ -56,7 +56,9 @@ export const BIOME = {
 export type BiomeId = (typeof BIOME)[keyof typeof BIOME]
 export const BIOME_NAMES = ['ocean', 'beach', 'plains', 'forest', 'desert', 'snowy', 'mountains', 'peaks', 'meadow', 'marsh', 'autumn_forest', 'redwood_grove', 'canyon', 'glacier', 'cinder_wastes', 'charwood', 'ash_dunes', 'drift']
 
-import { GEN_VOID, isIslesGen, isMadeWorld } from './gens.ts'
+import { GEN_LOBBY, GEN_VOID, isIslesGen, isMadeWorld } from './gens.ts'
+import { generateLobby } from './lobby.ts'
+import { generateSideIsles, sideLootAt } from './sideisles.ts'
 // (the generation versions: gens.ts)
 export { GEN_ISLES, GEN_LATEST, GEN_VOID, isIslesGen, isMadeWorld } from './gens.ts'
 /** y of an island's own block in a void world (players stand on it at VOID_ISLE_Y + 1) */
@@ -418,10 +420,14 @@ const fine = new Uint8Array(CHUNK * CHUNK)
 
 /** Generate chunk (cx, cz) into `out` (CHUNK * CHUNK * HEIGHT, index = y<<8 | z<<4 | x). */
 export const generateChunk = (seed: number, cx: number, cz: number, out: Uint16Array, opts: GenOptions = {}) => {
-  // One Block: nothing anywhere (its islands are edits)
+  // One Block: the void (the players' blocks are edits) and the islands that hang round them (sideisles.ts)
   if (opts.version === GEN_VOID) {
     out.fill(B.air)
-    return
+    return generateSideIsles(seed, cx, cz, out)
+  }
+  if (opts.version === GEN_LOBBY) {
+    out.fill(B.air)
+    return generateLobby(cx, cz, out)
   }
   // the islands (every chunk, the far bands too)
   if (isIslesGen(opts.version)) return generateIslands(cx, cz, out)
@@ -964,6 +970,7 @@ const placeStructures = (out: Uint16Array, seed: number, cx: number, cz: number,
 
 /** the loot table of a generated chest at (x, y, z) (null: not a structure's chest) */
 export const structureLootAt = (seed: number, gen: number, x: number, y: number, z: number): string | null => {
+  if (gen === GEN_VOID) return sideLootAt(seed, x, y, z)
   if (isMadeWorld(gen)) return null
   if (isCinder(x)) return cinderLootAt(seed, x, y, z)
   if (isDrift(z)) return driftLootAt(seed, x, y, z)

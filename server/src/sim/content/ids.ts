@@ -427,6 +427,11 @@ export const B = {
   cloud_block: 2458,
   skystone_bricks: 2459,
   skybloom: 2460,
+  /** the One Block horror: a yellow block with a question mark (data/guns.ts) */
+  lucky_block: 2461,
+  /** the turret and the airdrop's crate (data/gear.ts) */
+  turret: 2462,
+  supply_crate: 2463,
   /** client only: chunk not loaded yet (solid, invisible, unbreakable) */
   unloaded: 255
 } as const

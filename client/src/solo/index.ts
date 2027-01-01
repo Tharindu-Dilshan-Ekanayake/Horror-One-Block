@@ -1,5 +1,6 @@
 /**
- * Single player's maps on this device (loaded when one is opened: ui/index.ts playSolo): the list, a new one,
+ * Single player's worlds on this device (loaded when one is opened: ui/index.ts playSolo), the One Block horror's
+ * ('oneblock') and the pixel islands' ('plots'): the list, a new one,
  * and the one being played, saved by itself (solo/worker.ts says when) under its name with a small picture.
  * Kept in the browser's own storage (saves/index.ts), so it all works with no internet.
  */
@@ -21,8 +22,10 @@ export class SoloError extends Error {
   name = 'SoloError'
 }
 
-/** the player's maps, the one played last first (single player's own kind only: older modes' worlds stay kept, unseen) */
-export const listMaps = async (): Promise<SoloMap[]> => (await saves.list(scope())).filter(m => modeOf(m) === 'plots')
+/** which game a map is of */
+export type SoloMode = 'oneblock' | 'plots'
+/** the player's maps of a mode, the one played last first (older modes' worlds stay kept, unseen) */
+export const listMaps = async (mode: SoloMode = 'plots'): Promise<SoloMap[]> => (await saves.list(scope())).filter(m => modeOf(m) === mode)
 /** how many maps on this device belong to other accounts */
 export const otherMaps = () => saves.othersCount(scope())
 export const renameMap = (id: string, name: string) => saves.rename(id, name, scope())
@@ -59,7 +62,7 @@ const hold = (id: string) =>
  * A map, ready to play: `id` ('' makes a new one called `name`). `onTrouble`: a save did not go through
  * (the device is full, or its storage is blocked). Fails with a SoloError the player can read.
  */
-export const openMap = async (id: string, name: string, onTrouble: () => void): Promise<SoloGame> => {
+export const openMap = async (id: string, name: string, onTrouble: () => void, mode: SoloMode = 'plots'): Promise<SoloGame> => {
   let meta: WorldMeta
   let save: WorldSave | null = null
   if (id) {
@@ -70,7 +73,7 @@ export const openMap = async (id: string, name: string, onTrouble: () => void): 
     meta = known
   } else {
     const now = Date.now()
-    meta = { id: newWorldId(), owner: scope(), name: cleanWorldName(name, 'My Map'), mode: 'plots', seed: Math.random() || 0.5, created: now, lastPlayed: now, playTime: 0, thumb: '' }
+    meta = { id: newWorldId(), owner: scope(), name: cleanWorldName(name, 'My Map'), mode, seed: Math.random() || 0.5, created: now, lastPlayed: now, playTime: 0, thumb: '' }
   }
   const release = await hold(meta.id)
   if (!release) throw new SoloError('This map is open in another tab. Close it there first.')
@@ -92,7 +95,7 @@ export const openMap = async (id: string, name: string, onTrouble: () => void): 
     return write
   }
   try {
-    const room = await SoloRoom.open(meta.seed, save, keep)
+    const room = await SoloRoom.open(meta.seed, save, modeOf(meta) === 'oneblock', keep)
     saves.keep()
     const game: SoloGame = {
       room,

@@ -28,6 +28,7 @@ import {
   CHEST_RIGHT,
   bedPartner,
   blockDrops,
+  breakSeconds,
   canStand,
   chestFacing,
   chestFacingOf,
@@ -54,7 +55,8 @@ import {
   isCampfire,
   isContainer,
   containerSize,
-  canBoneMeal
+  canBoneMeal,
+  ITEM_TO_BLOCK
 } from './blocks.ts'
 import { BIG_PART, DIRS, MODEL_PART, bigPaintingParts, isSign, modelParts } from './shapes.ts'
 import { SignStore, cleanSign } from './signs.ts'
@@ -116,14 +118,24 @@ import { XP_ORB, deathDrop, splitOrbs } from './xp.ts'
 import { addEffect, applyEffects, effectLevel, instantAmount, meleeEffectBonus, pruneEffects, resistanceFactor } from './effects.ts'
 import type { HurtKind } from './mobs.ts'
 import { MIDNIGHT, START_TIME, WAKE_TIME, isDaytime, timeOfDay } from './time.ts'
+import { Horror, HORROR_CALM, HORROR_CLEAR, type Grab } from './horror.ts'
 import { newSkyClock, skyPlain, skyTimeOf, skyWake, type SkyClock } from './skyclock.ts'
 import { cleanJob, jobOffer, type Job, type JobView } from './jobs.ts'
 import { KNOB_DEFAULTS, cleanKnobs, knobNumber, rewardAmount, type KnobValues } from './knobs.ts'
 import { weatherAt, type Weather } from './weather.ts'
 import { chunkOf, editKey, parseEditKey } from './voxel.ts'
-import { WaterFlow, isWater } from './water.ts'
+import { BAG_ITEMS, BAG_SLOTS, KIT_BY_ID } from './content/data/kits.ts'
+import { ONEBLOCK_PHASES } from './content/data/oneblock.ts'
+import { foundKind, luckyItem, luckyOf, type GunData, type LuckyKind } from './content/data/guns.ts'
+import { VIDEO_BY_ID } from './content/data/videos.ts'
+import { FLARE, STARTER, airdropTable, buildKitOf, type BuildKit } from './content/data/gear.ts'
+import { kitCells } from './buildkits.ts'
+import type { ModView } from './content/data/modifiers.ts'
+import type { GearView } from './gear.ts'
+import { fillGun, fireGun, gunOf, roundsIn, spendRound, type Shot } from './guns.ts'
+import { WaterFlow, isFlowing, isWater } from './water.ts'
 import { DRY_SECONDS, heatNear, isHeat, soakCells } from './soak.ts'
-import { CHEST_ROLLS, ISLE_ANIMALS, ISLE_CROWDED_EVERY, ISLE_FULL_EVERY, ISLE_KEEP, ISLE_MONSTERS, ISLE_ZONE, ISLE_ROOM_PER, ISLE_ROOM_RADIUS, ISLE_Y, OneBlock, PLATFORM_RADIUS, REWARD_CELLS, SKYFARER_FIRST, SKYFARER_GAP, SKYFARER_GAP_EXTRA, SKYFARER_STAYS, WYRM_STAGE, isIsleCell, islandView, isleStand, skyfarerWares, type Island, type IslandView, type IsleNews } from './oneblock.ts'
+import { CHEST_ROLLS, ISLE_ANIMALS, ISLE_CROWDED_EVERY, ISLE_FULL_EVERY, ISLE_KEEP, ISLE_MONSTERS, ISLE_ZONE, ISLE_ROOM_PER, ISLE_ROOM_RADIUS, ISLE_Y, OneBlock, REWARD_CELLS, SKYFARER_FIRST, SKYFARER_GAP, SKYFARER_GAP_EXTRA, SKYFARER_STAYS, WYRM_STAGE, isIsleCell, islandView, isleStand, skyfarerWares, type Island, type IslandView, type IsleNews } from './oneblock.ts'
 
 /** how far apart two players' eyes may be for a hit (the browser's reach, 3.5 to the body, and slack) */
 const PVP_REACH = 5.5
@@ -224,6 +236,16 @@ export type SessionEvents = {
   onStar?(kind: 'fall' | 'claim', x: number, y: number, z: number, playerId: string | null): void
   /** content phase 11: a player got onto a cart (mobId) or off it (null) */
   onRide?(playerId: string, mobId: number | null, mob?: Mob): void
+  /** the horror: a monster took hold of a player, was struck, they get free or are pulled off (horror.ts) */
+  onGrab?(playerId: string, g: Grab): void
+  /** a player's gun went off (guns.ts) */
+  onShot?(playerId: string, shot: Shot): void
+  /** a player opened a lucky block: its kind and what was in it (theirs, or lying by `at`) */
+  onLucky?(playerId: string, kind: LuckyKind | 'airdrop' | 'balloon' | 'morning' | 'video', items: { id: string; count: number }[]): void
+  /** the horror's airdrops and turrets changed (gear.ts): everybody is told */
+  onGear?(view: GearView): void
+  /** the horror's modifiers: three to choose from, or one holds now (horror.ts) */
+  onMods?(view: ModView): void
   /** a player opened a cart's chest / funnel (key: its container) */
   onOpenCart?(playerId: string, key: string, size: number): void
   /** a hag's potion flies */
@@ -407,11 +429,11 @@ export class GameSession {
     const hostile = Math.round(c.maxHostile * monsters)
     const passive = Math.round(c.maxPassive * knobNumber(this.knobs, 'animalSpawns'))
     // the pixel islands: no creatures at all (they would wander about the builds)
-    this.sim.options.maxHostile = this.isles ? 0 : hostile
-    this.sim.options.maxPassive = this.isles ? 0 : passive
+    this.sim.options.maxHostile = this.isles || this.horror ? 0 : hostile
+    this.sim.options.maxPassive = this.isles || this.horror ? 0 : passive
     // the world's monsters together grow with each player's share, but never past the per-model instance
     // budget with the animals (64: balance.ts checks the defaults the same way)
-    this.sim.options.hostilePerWorld = this.isles ? 0 : Math.max(hostile, Math.min(Math.round(c.hostilePerWorld * monsters), 64 - passive))
+    this.sim.options.hostilePerWorld = this.isles || this.horror ? 0 : Math.max(hostile, Math.min(Math.round(c.hostilePerWorld * monsters), 64 - passive))
   }
   /**
    * may this player be hurt by another player (or their pet) now? Never in a Peaceful world, nor in
@@ -439,6 +461,8 @@ export class GameSession {
   time = START_TIME
   /** One Block mode (a GEN_VOID world): the islands (null in other worlds; ensureIsland / loadOneBlock make it) */
   oneBlock: OneBlock | null = null
+  /** the One Block world's nights and monsters (horror.ts; null in other worlds) */
+  horror: Horror | null = null
   /**
    * The pixel islands (a GEN_ISLES world, plots.ts): set before anything else (false in other worlds). A
    * player builds, breaks and uses things on their own island only (SimPlayer.plot), and nothing changes
@@ -458,7 +482,7 @@ export class GameSession {
   /** when an island may next be told it keeps all the animals it can (owner -> world time) */
   private isleFullAt = new Map<string, number>()
   /** the players of the last tick (where a hit came from, relative to them) */
-  private players: SimPlayer[] = []
+  players: readonly SimPlayer[] = []
   /** alembics that may be brewing (checked once a second) */
   brewing = new Set<string>()
   /** players holding a shield up: since when (world time) */
@@ -469,6 +493,10 @@ export class GameSession {
   private tapped = new Map<string, number>()
   /** each player's last bow shot (world time): a bow cannot be drawn further than the time since */
   private lastShot = new Map<string, number>()
+  /** when a player's gun may fire again */
+  private gunReady = new Map<string, number>()
+  /** players whose bag has been brought in (once each time they join) */
+  private bagged = new Set<string>()
   private arrowPath: ArrowPath = { hit: 'none', x: 0, y: 0, z: 0, t: 0, mobId: -1 }
   /** survival multiplayer: may this player be hurt by other players now? (the room's spawn guard) */
   canBeHit: (playerId: string) => boolean = () => true
@@ -485,6 +513,7 @@ export class GameSession {
     const seed = this.world.seed
     if (seed !== undefined) weatherAt(seed, this.time, this.weather)
     this.sim.wet = this.weather.rain
+    this.horror?.tick(dt, players)
     this.sim.tick(dt, players, isDaytime(this.skyTime) && this.weather.storm <= 0.5)
     if (this.oneBlock && (this.isleWaves.length || this.isleRegen.size)) this.tickIsles()
     if (this.playerShots.length) this.landPlayerShots()
@@ -699,6 +728,8 @@ export class GameSession {
           (id >= B.star_beacon && id < B.star_beacon + 12 ? this.beacons : this.tideHearts).add(editKey(cx * 16 + (i & 15), i >> 8, cz * 16 + ((i >> 4) & 15)))
         // Soaked Moss: dryOut looks for the heat (or the Cinderlands) again; none there, it stays soaked
         if (id === B.soaked_moss) this.drying.set(editKey(cx * 16 + (i & 15), i >> 8, cz * 16 + ((i >> 4) & 15)), this.time + DRY_SECONDS)
+        // One Block: water that had spread before it was kept to one block dries up
+        if (this.water.narrow && isFlowing(id)) this.water.changed(cx * 16 + (i & 15), i >> 8, cz * 16 + ((i >> 4) & 15), id, id)
         if (!GROW[id]) continue
         this.crops.add(editKey(cx * 16 + (i & 15), i >> 8, cz * 16 + ((i >> 4) & 15)))
       }
@@ -967,7 +998,7 @@ export class GameSession {
     const dx = p.x - (x + 0.5)
     const dy = p.y - (y + 0.5)
     const dz = p.z - (z + 0.5)
-    return !p.dead && dx * dx + dy * dy + dz * dz <= MAX_REACH * MAX_REACH && this.isleLets(p, x, z) && this.plotLets(p, x, z) && !this.fixed(x, y, z)
+    return !p.dead && dx * dx + dy * dy + dz * dz <= MAX_REACH * MAX_REACH && this.plotLets(p, x, z) && !this.fixed(x, y, z)
   }
 
   /** the pixel islands: a cell nothing ever changes: off the players' islands, and the shores that hold the sea back */
@@ -999,28 +1030,6 @@ export class GameSession {
     const x = Math.floor(m.x)
     const z = Math.floor(m.z)
     return plotAt(x, z) < 0 || this.plotLets(p, x, z)
-  }
-
-  /**
-   * One Block: on an island's ground (ISLE_ZONE round its block) only its own players (its owner, its
-   * team) build, break, open or use anything; visitors look. The void between is anyone's.
-   */
-  isleLets(p: SimPlayer, x: number, z: number) {
-    const ob = this.oneBlock
-    if (!ob || ob.islands.size < 2) return true
-    const isle = ob.zoneAt(x, z)
-    return !isle || isle.owner === '' || ob.belongs(isle, p.key ?? `guest:${p.id}`)
-  }
-
-  /**
-   * One Block: a visitor stands on another island's ground (not its owner or team). Visitors are ghosts:
-   * they fly, look, and are no one's business (not seen, not hit, not noticed by monsters, no pickups).
-   */
-  isleVisiting(x: number, z: number, key: string) {
-    const ob = this.oneBlock
-    if (!ob || ob.islands.size < 2) return false
-    const isle = ob.zoneAt(x, z)
-    return !!isle && isle.owner !== '' && !ob.belongs(isle, key)
   }
 
   private dropFurnace(x: number, y: number, z: number) {
@@ -1229,6 +1238,8 @@ export class GameSession {
     if (!this.bedHead(x, y, z) || !this.inReach(p, x, y, z)) return 'far'
     // by day only in a thunderstorm
     if (isDaytime(this.skyTime) && this.weather.storm <= 0.5) return 'day'
+    // nobody sleeps under a blood moon
+    if (this.horror?.moon === 'blood') return 'monsters'
     for (const m of this.sim.mobs.values()) {
       if (!MOB_DEFS[m.type].hostile) continue
       if (Math.abs(m.x - (x + 0.5)) <= 8 && Math.abs(m.z - (z + 0.5)) <= 8 && Math.abs(m.y - y) <= 5) return 'monsters'
@@ -1272,6 +1283,21 @@ export class GameSession {
       if (finds.length) this.sim.spawnItems(x + 0.5, y + 1.05, z + 0.5, finds, 0.2)
       inv.damageHeld(1)
       this.events.onSpell?.('brush', x + 0.5, y + 1, z + 0.5)
+      return true
+    }
+    if (action === 'crate') {
+      this.setBlock(x, y, z, B.air)
+      this.openCrate(p, x, y, z)
+      return true
+    }
+    if (action === 'load') {
+      // as many of the rounds carried as it has room for
+      const gear = this.horror?.gear
+      const n = Math.min(gear?.wants(x, y, z) ?? 0, inv.count('ammo'))
+      if (n <= 0) return false
+      inv.remove('ammo', n)
+      gear!.fill(x, y, z, n)
+      this.events.onSpell?.('loaded', x + 0.5, y + 0.8, z + 0.5)
       return true
     }
     if (action === 'strip') {
@@ -1436,7 +1462,7 @@ export class GameSession {
     const id = this.world.getBlock(x, y, z)
     const def = BLOCK_DEFS[id]
     if (!def || def.hardness < 0 || id === B.air || def.liquid) return -1
-    const result = removalResult(this.world, x, y, z)
+    const result = removalResult(this.world, x, y, z, this.water.narrow)
     if (id === B.heart_crystal) this.burstCrystal(x, y, z)
     if (isContainer(id)) this.lootFill(x, y, z)
     // One Block: an island's block is gone only for a moment (the next one comes at the end), so nobody is told
@@ -1455,6 +1481,26 @@ export class GameSession {
       // either half: both go, one bed drops
       this.removeBedPartner(x, y, z, id)
       if (!creative) drops.push({ id: BLOCK_DEFS[id].name, count: 1 })
+    }
+    if (id === B.supply_crate && !creative) this.openCrate(p, x, y, z)
+    if (id === B.turret && !creative) {
+      const n = this.horror?.gear.takeDown(x, y, z) ?? 0
+      if (n) drops.push({ id: 'ammo', count: n })
+    }
+    // the horror's one block is generous: whatever tool it is broken with something comes of it, and of
+    // anything to build with two (the user, 2026-12-31: blocks should be easy to come by)
+    if (isle && this.horror && !creative) {
+      if (!drops.length && !canHarvest(id, held?.id)) drops.push(...blockDrops(id, `diamond_${def.tool ?? 'pickaxe'}`, this.random))
+      for (const d of drops) if (this.builds(d.id)) d.count = Math.min(64, d.count * 2)
+      const mod = this.horror.mod
+      if (mod === 'double') for (const d of drops) if ((ITEM_REGISTRY.get(d.id)?.stack ?? 64) > 1) d.count = Math.min(64, d.count * 2)
+      if (mod === 'lucky' && id !== B.lucky_block && this.random() < 0.1) drops.push({ id: luckyItem(foundKind(this.random())), count: 1 })
+    }
+    if (this.horror && !creative) this.horror.extra(p, id, drops)
+    if (id === B.lucky_block && !creative) {
+      // (the first one of a world, among its first blocks, always has a gun in it)
+      const first = isle?.cycle === 1 && isle.breaks < ONEBLOCK_PHASES[0].opening!.length
+      drops.push(...this.luck(p, first ? 'gun' : foundKind(this.random())))
     }
     wearForBreak(inv, id)
     if (drops.length) this.sim.spawnItems(x + 0.5, y + 0.25, z + 0.5, drops, 0.25)
@@ -1477,46 +1523,82 @@ export class GameSession {
     return next
   }
 
+  /** an item one builds with: it puts down a whole solid block */
+  private builds(item: string) {
+    const b = ITEM_TO_BLOCK.get(item)
+    return b !== undefined && OPAQUE[b] === 1 && (ITEM_REGISTRY.get(item)?.stack ?? 64) > 1
+  }
+
+  /** a block put down by the rules themselves (an airdrop's crate) */
+  putBlock(x: number, y: number, z: number, id: number) {
+    this.setBlock(x, y, z, id)
+  }
+
+  /** an airdrop's crate opened: what is in it flies out, the player is shown it */
+  private openCrate(p: SimPlayer, x: number, y: number, z: number) {
+    this.horror?.gear.opened(x, y, z)
+    const got = enchantFinds(rollLoot(airdropTable(this.horror?.now.day ?? 1), this.random), this.random)
+      .map(s => cleanStack(s))
+      .filter((s): s is ItemStack => !!s)
+    this.sim.spawnItems(x + 0.5, y + 0.4, z + 0.5, got, 0.3)
+    this.events.onLucky?.(p.id, 'airdrop', got.map(s => ({ id: s.id, count: s.count })))
+    this.events.onSpell?.('crate', x + 0.5, y + 0.6, z + 0.5)
+  }
+
   // ------------------------------------------------------------ One Block (oneblock.ts)
 
   /**
-   * One Block: the island of `owner` ('' in single player), made in the next free slot (its wooden
-   * platform and first block put down, and a wooden pickaxe into its player's inventory `inv`) when they
-   * have none; a block missing from it comes back. Null when no slot is left; `made`: it is new.
+   * One Block: the island of `owner` ('' in single player), made in the next free slot (one block, nothing
+   * else) when they have none; a block missing from it comes back. Null when no slot is left; `made`: it is new.
    */
-  ensureIsland(owner: string, inv?: Inventory): { isle: Island; made: boolean } | null {
+  ensureIsland(owner: string): { isle: Island; made: boolean } | null {
     this.oneBlock ??= new OneBlock(this.random)
     // nobody walks up onto an island's block (mobs.ts moveTo); animals are kept by the island's own room
-    this.sim.noStand = isIsleCell
+    this.sim.noStand = this.isleCell
     this.sim.keepRoomAt = (x, z) => this.isleKeepRoom(x, z)
+    this.haunt()
     const got = this.oneBlock.ensure(owner)
     if (!got) return null
     const { isle } = got
     if (got.made) {
-      // the platform a level under the block (only where nothing is: a new single player world's land
-      // may not be loaded yet, and the void's is empty), then the block on its middle
-      for (let dx = -PLATFORM_RADIUS; dx <= PLATFORM_RADIUS; dx++)
-        for (let dz = -PLATFORM_RADIUS; dz <= PLATFORM_RADIUS; dz++) {
-          const here = this.world.getBlock(isle.x + dx, isle.y - 1, isle.z + dz)
-          if (here === B.air || here === B.unloaded) this.setBlock(isle.x + dx, isle.y - 1, isle.z + dz, OneBlock.PLATFORM_BLOCK)
-        }
+      // (a party's island may be built over the place by now: what stood there spills what it held)
+      const here = this.world.getBlock(isle.x, isle.y, isle.z)
+      if (isContainer(here)) this.dropChest(isle.x, isle.y, isle.z, here)
+      if (isFurnace(here) || isCampfire(here)) this.dropFurnace(isle.x, isle.y, isle.z)
       this.setBlock(isle.x, isle.y, isle.z, OneBlock.FIRST_BLOCK)
-      // its player starts with a wooden pickaxe (in hand: a new player's inventory is empty)
-      inv?.add(OneBlock.STARTER_TOOL, 1)
     } else if (!this.isleSolid(isle)) this.setBlock(isle.x, isle.y, isle.z, this.oneBlock.refill(isle))
     return got
   }
 
+  /** is a player's block at (x, y, z)? */
+  private isleCell = (x: number, y: number, z: number) => isIsleCell(x, y, z) && this.oneBlock?.atCell(x, y, z) !== undefined
+
   /** the islands, for a save (null: not a One Block world) */
   oneBlockJSON() {
-    return this.oneBlock ? this.oneBlock.toJSON() : null
+    return this.oneBlock ? { ...this.oneBlock.toJSON(), ...(this.horror ? { h: this.horror.toJSON() } : {}) } : null
   }
 
   /** a save's islands (their blocks are edits, loaded with the world) */
   loadOneBlock(data: unknown) {
     ;(this.oneBlock ??= new OneBlock(this.random)).load(data)
-    this.sim.noStand = isIsleCell
+    this.sim.noStand = this.isleCell
     this.sim.keepRoomAt = (x, z) => this.isleKeepRoom(x, z)
+    this.haunt()
+    this.horror?.load((data as { h?: unknown } | null)?.h)
+  }
+
+  /** a One Block world is the horror's (not a Creative or a Peaceful one) */
+  private haunt() {
+    // (its water never spreads over an island: water.ts)
+    this.water.narrow = true
+    if (!this.horror && !this.creative && !this.peaceful) this.horror = new Horror(this)
+  }
+
+  /** is the player's shield up against something at (x, z)? */
+  guarding(p: SimPlayer, x: number, z: number) {
+    const up = this.guards.get(p.id)
+    const inv = up === undefined ? null : this.inventories(p.id)
+    return !!inv && this.time - up! >= GUARD_DELAY && !!shieldIn(inv.held, inv.offhand) && shieldStops(p.x, p.z, p.ry ?? 0, x, z)
   }
 
   /**
@@ -1800,7 +1882,7 @@ export class GameSession {
         // from the column's top (the heightmap: the void round an island is empty, nothing to walk down)
         for (let by = Math.min(top, this.world.topY(bx, bz)); by >= bottom; by--) {
           if (!this.world.isSolid(bx, by, bz)) continue
-          if ((dx === 0 && dz === 0 && by === isle.y) || LEAVES[this.world.getBlock(bx, by, bz)]) break
+          if (this.isleCell(bx, by, bz) || LEAVES[this.world.getBlock(bx, by, bz)]) break
           const b = this.world.getBlock(bx, by + 1, bz)
           if (!this.world.isSolid(bx, by + 1, bz) && !this.world.isSolid(bx, by + 2, bz) && !BLOCK_DEFS[b]?.liquid) out.push(bx, by + 1, bz)
           break
@@ -1913,6 +1995,19 @@ export class GameSession {
     this.isleNews(isle, 'victory', reward)
   }
 
+  /** the living player nearest an island's block (within 40; null: nobody) */
+  private nearIsle(isle: Island) {
+    let best: SimPlayer | null = null
+    let bestD = 40
+    for (const p of this.players) {
+      const d = Math.hypot(p.x - isle.x - 0.5, p.z - isle.z - 0.5)
+      if (p.dead || d >= bestD) continue
+      bestD = d
+      best = p
+    }
+    return best
+  }
+
   /** island monsters whose time came, island blocks that come back */
   private tickIsles() {
     const ob = this.oneBlock!
@@ -1924,6 +2019,9 @@ export class GameSession {
       if (!isle) continue
       // nobody about the island (left, or gone): the wave waits for them no longer
       if (!this.players.some(p => Math.hypot(p.x - isle.x, p.z - isle.z) < 64)) continue
+      // the horror's come up over an edge, to whoever is nearest the block (or as any other, with no edge to climb)
+      const at0 = this.horror ? this.nearIsle(isle) : null
+      if (at0 && this.horror!.send(w.type, at0, isle.owner)) continue
       const at = this.isleSpotPick(this.isleSpots(isle, 10)) ?? [isle.x, isle.y + 1, isle.z]
       const m = this.sim.spawnMob(w.type, at[0] + 0.5, at[1], at[2] + 0.5)
       m.isle = isle.owner
@@ -2068,6 +2166,7 @@ export class GameSession {
       if (!REPLACEABLE[this.world.getBlock(head[0], y, head[1])] || !this.plotLets(p, head[0], head[1])) return false
       if (!SOLID[this.world.getBlock(x, y - 1, z)] || !SOLID[this.world.getBlock(head[0], y - 1, head[1])]) return false
     }
+    if (id === B.turret && this.horror && !this.horror.gear.room) return false
     if (!consumeForPlace(inv, id)) return false
     this.setBlock(x, y, z, HARDENS[id] && this.touchesWater(x, y, z) ? HARDENS[id] : id)
     if (pdy > 0) this.setBlock(x, y + pdy, z, PARTNER_ID[id])
@@ -2076,6 +2175,7 @@ export class GameSession {
     if (isFurnace(id) || isCampfire(id)) this.furnaces.ensure(editKey(x, y, z), furnaceKindOf(id) ?? 'furnace')
     if (isChest(id)) this.joinChest(x, y, z, id)
     if (id === B.husk_skull) this.summonRevenant(x, y, z)
+    if (id === B.turret) this.horror?.gear.put(x, y, z, p.key ?? p.id)
     if (isRail(id)) shapeRail(x, y, z, Math.abs(p.x - (x + 0.5)) > Math.abs(p.z - (z + 0.5)) ? 1 : 0, (bx, by, bz) => this.world.getBlock(bx, by, bz), (bx, by, bz, b) => this.setBlock(bx, by, bz, b))
     return true
   }
@@ -2159,6 +2259,9 @@ export class GameSession {
     this.guards.delete(playerId)
     this.lastSwing.delete(playerId)
     this.lastShot.delete(playerId)
+    this.gunReady.delete(playerId)
+    this.lasers.delete(playerId)
+    this.bagged.delete(playerId)
     this.dropBoat(playerId)
   }
 
@@ -2176,8 +2279,6 @@ export class GameSession {
     const strength = strengthOf(charge)
     const held = inv.held
     const target = this.sim.mobs.get(mobId)
-    // One Block: an island's own animals are not a visitor's to hurt
-    if (target && (target.keep || target.owner) && !this.isleLets(p, Math.floor(target.x), Math.floor(target.z))) return false
     // the pixel islands: nor a boat or a cart on someone's island
     if (target && !this.thingLets(p, target)) return false
     // nor a boat someone else sits in
@@ -2297,6 +2398,190 @@ export class GameSession {
   }
 
   /**
+   * Fire the held gun along (dx, dy, dz): one round, its bullets land at once (guns.ts). `aim`: through
+   * the sights. False: no gun, empty, or sooner than it can fire (a few shots may come bunched up by the
+   * network, never more of them than its rate).
+   */
+  fire(p: SimPlayer, dx: number, dy: number, dz: number, aim: boolean, inv: Inventory, dig = true) {
+    if (p.dead || ![dx, dy, dz].every(Number.isFinite)) return false
+    const g = gunOf(inv.held?.id)
+    const len = Math.hypot(dx, dy, dz)
+    if (!g || len < 0.5 || len > 1.5 || roundsIn(inv.held) <= 0) return false
+    const ready = this.gunReady.get(p.id) ?? -1e9
+    if (ready > this.time + 0.2) return false
+    this.gunReady.set(p.id, Math.max(ready, this.time - 0.1) + g.gap)
+    spendRound(inv)
+    this.sim.endSafe(p.id)
+    const shot = fireGun(this.horror?.mod === 'sharp' ? { ...g, damage: g.damage * 1.5 } : g, p, dx / len, dy / len, dz / len, aim, this.world, this.sim.mobs.values(), t => t === MobType.void_wyrm || t === MobType.ashen_revenant, this.random, (m, damage, ux, uz, knock) => {
+      if (g.fire) m.fireUntil = Math.max(m.fireUntil, this.sim.time + g.fire)
+      this.sim.shotHit(p, m, damage, ux, uz, knock)
+    })
+    this.events.onShot?.(p.id, shot)
+    const far = Math.hypot(shot.e[0] - p.x, shot.e[1] - p.y, shot.e[2] - p.z)
+    if (!this.horror?.gear.shotAt(p, dx / len, dy / len, dz / len, far) && g.mine && dig && !shot.h.length && far < g.range - 0.05) this.laser(p, g, dx / len, dy / len, dz / len, far)
+    return true
+  }
+
+  /** a mining laser held on a block: it wears through, as quick as the best pickaxe and a bit, and breaks */
+  private laser(p: SimPlayer, g: GunData, dx: number, dy: number, dz: number, far: number) {
+    const x = Math.floor(p.x + dx * (far + 0.03))
+    const y = Math.floor(p.y + dy * (far + 0.03))
+    const z = Math.floor(p.z + dz * (far + 0.03))
+    const id = this.world.getBlock(x, y, z)
+    // (never what holds things, nor what somebody put up to be safe)
+    if (y < 1 || id === B.air || isContainer(id) || isBed(id) || isFurnace(id) || id === B.turret || id === B.supply_crate) return
+    const key = editKey(x, y, z)
+    let at = this.lasers.get(p.id)
+    if (!at) this.lasers.set(p.id, (at = { key: '', n: 0, id: 0 }))
+    if (at.key !== key || at.id !== id) Object.assign(at, { key, id, n: 0 })
+    at.n += g.gap
+    const inv = this.laserHand
+    inv.slots[0] = { id: `diamond_${BLOCK_DEFS[id]?.tool ?? 'pickaxe'}`, count: 1 }
+    const need = breakSeconds(id, inv.slots[0].id) * 1.2
+    if (!Number.isFinite(need) || at.n < need) return
+    at.n = 0
+    // (the browser did not dig it itself: its kit's quests are told)
+    if (this.breakBlock({ ...p, x: x + 0.5, y: y + 0.5, z: z + 0.5 }, x, y, z, inv) >= 0) this.events.onFeat?.(p.id, 'dug', id)
+  }
+  private readonly lasers = new Map<string, { key: string; n: number; id: number }>()
+  private readonly laserHand = new Inventory()
+
+  /** a gun a balloon carried, and rounds for it */
+  prize(p: SimPlayer, gun: string) {
+    this.hand(p, 'balloon', [[gun, 1], ['ammo', 40]])
+  }
+  /** items earned with videos (content/data/videos.ts): into the bag, what does not fit at their feet */
+  videos(p: SimPlayer, owed: Record<string, number>) {
+    if (!this.horror || p.dead) return false
+    for (const [id, n] of Object.entries(owed)) {
+      const v = VIDEO_BY_ID.get(id)
+      for (let i = 0; v && i < Math.min(n, 64); i++) this.hand(p, 'video', v.give)
+    }
+    return true
+  }
+  /** what a kit sends each morning */
+  gift(p: SimPlayer, what: [string, number][]) {
+    this.hand(p, 'morning', what)
+  }
+  private hand(p: SimPlayer, kind: 'balloon' | 'morning' | 'video', what: [string, number][]) {
+    const inv = this.inventories(p.id)
+    if (!inv) return
+    const items = what.map(([id, count]) => ({ id, count }))
+    this.give(p, inv, items.map(i => ({ ...i })))
+    this.events.onLucky?.(p.id, kind, items)
+    this.events.onPickup(p.id, items[0].id, items[0].count)
+  }
+
+  /** fill the held gun from the rounds carried (the browser asks once its reload is over) */
+  reload(p: SimPlayer, inv: Inventory) {
+    return !p.dead && fillGun(inv) > 0
+  }
+
+  /** what is in a lucky block of this kind (everyone sees the burst, the player who opened it the prize) */
+  private luck(p: SimPlayer, kind: LuckyKind): ItemStack[] {
+    const got = enchantFinds(rollLoot(`lucky/${kind}`, this.random), this.random)
+      .map(s => cleanStack(s))
+      .filter((s): s is ItemStack => !!s)
+    this.events.onLucky?.(p.id, kind, got.map(s => ({ id: s.id, count: s.count })))
+    this.events.onSpell?.('lucky', p.x, p.y - 0.4, p.z)
+    return got
+  }
+
+  /**
+   * Use the held thing up: a lucky block opens (what is in it goes to the player, the rest at their feet),
+   * a flare calls an airdrop, a build kit is put up from the cell `at` (their feet), looking `at.d`.
+   */
+  open(p: SimPlayer, inv: Inventory, at?: { x?: unknown; y?: unknown; z?: unknown; d?: unknown }) {
+    if (p.dead) return false
+    const kit = buildKitOf(inv.held?.id)
+    if (kit) return !!at && this.putKit(p, inv, kit, at.x, at.y, at.z, at.d)
+    if (inv.held?.id === FLARE) {
+      if (!this.horror?.gear.call(p)) return false
+      inv.use(1)
+      return true
+    }
+    const kind = luckyOf(inv.held?.id)
+    if (!kind) return false
+    inv.use(1)
+    this.give(p, inv, this.luck(p, kind))
+    return true
+  }
+
+  /** a build kit: every free cell of it is filled (never where somebody stands, nor over a one block). False: no room */
+  private putKit(p: SimPlayer, inv: Inventory, kit: BuildKit, x: unknown, y: unknown, z: unknown, d: unknown) {
+    if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || (d !== 0 && d !== 1 && d !== 2 && d !== 3)) return false
+    const [ax, ay, az] = [x as number, y as number, z as number]
+    if (Math.hypot(ax + 0.5 - p.x, az + 0.5 - p.z) > 3 || Math.abs(ay - (p.y - EYE_HEIGHT)) > 2.5) return false
+    const cells = kitCells(kit, d)
+    const get = (bx: number, by: number, bz: number) => this.world.getBlock(bx, by, bz)
+    let put = 0
+    for (let i = 0; i < cells.length; i += 4) {
+      const cx = ax + cells[i]
+      const cy = ay + cells[i + 1]
+      const cz = az + cells[i + 2]
+      const id = cells[i + 3]
+      if (cy < 1 || cy >= HEIGHT - 1 || !REPLACEABLE[get(cx, cy, cz)] || !this.plotLets(p, cx, cz)) continue
+      if (this.oneBlock && (this.oneBlock.atCell(cx, cy - 1, cz) || this.oneBlock.atCell(cx, cy - 2, cz))) continue
+      if (SOLID[id] && this.cellTaken(cx, cy, cz)) continue
+      if (PARTNER_DY[id] >= 0 && !canStand(id, cx, cy, cz, get)) continue
+      this.setBlock(cx, cy, cz, id)
+      put++
+    }
+    if (!put) return false
+    inv.use(1)
+    this.events.onSpell?.('built', ax + 0.5, ay + 0.5, az + 0.5)
+    return true
+  }
+
+  /** what everybody begins a horror world with: a floor, a pickaxe, light, bread (once in each world) */
+  begin(p: SimPlayer, inv: Inventory) {
+    const key = p.key ?? p.id
+    if (!this.horror || p.dead || this.horror.begun.has(key)) return false
+    this.horror.begun.add(key)
+    this.give(p, inv, STARTER.map(([id, count]) => ({ id, count })))
+    return true
+  }
+
+  private give(p: SimPlayer, inv: Inventory, stacks: ItemStack[]) {
+    const over: ItemStack[] = []
+    for (const s of stacks) {
+      const left = inv.addStack(s)
+      if (left) over.push({ ...s, count: left })
+    }
+    this.spill(p, over)
+  }
+
+  /**
+   * What a player brings from the lobby: their kit (once in each world) and their bag (once each time
+   * they come). Only what the stalls sell, in the kit's own counts. Says which of the two came in.
+   */
+  bring(p: SimPlayer, inv: Inventory, kitId: unknown, level: unknown, bag: unknown) {
+    const out = { kit: false, bag: false }
+    if (!this.horror || p.dead) return out
+    const key = p.key ?? p.id
+    const kit = typeof kitId === 'string' ? KIT_BY_ID.get(kitId) : undefined
+    if (kit && !this.horror.kitted.has(key)) {
+      this.horror.kitted.add(key)
+      const lv = level === 3 ? 2 : level === 2 ? 1 : 0
+      this.horror.learn(key, kit.id, lv + 1, true)
+      this.give(p, inv, kit.levels[lv].map(([id, count]) => ({ id, count })))
+      out.kit = true
+    } else if (kit && (level === 2 || level === 3)) this.horror.learn(key, kit.id, level, false)
+    if (Array.isArray(bag) && bag.length && !this.bagged.has(p.id)) {
+      this.bagged.add(p.id)
+      const stacks: ItemStack[] = []
+      for (const b of bag.slice(0, BAG_SLOTS)) {
+        const [id, n] = Array.isArray(b) ? b : []
+        const most = typeof id === 'string' ? BAG_ITEMS.get(id) : undefined
+        if (most && Number.isInteger(n) && n > 0) stacks.push({ id, count: Math.min(n, most) })
+      }
+      this.give(p, inv, stacks)
+      out.bag = stacks.length > 0
+    }
+    return out
+  }
+
+  /**
    * What a player's arrow may hit: the creatures, and in a survival world the other players who can be
    * hurt now (alive, not hidden, not creative, not spawn-guarded), each a 0.6 x 1.8 box at their feet
    */
@@ -2349,7 +2634,6 @@ export class GameSession {
     // One Block: an island's own animals are its team's to milk, shear, feed, tame or ride (visitors look;
     // a trader trades with anyone)
     const target = this.sim.mobs.get(mobId)
-    if (target && (target.keep || target.owner) && !target.town && !this.isleLets(p, Math.floor(target.x), Math.floor(target.z))) return false
     if (target && !this.thingLets(p, target)) return false
     const r = this.sim.interact({ ...p, held: inv.held?.id }, mobId, inv.held?.id)
     if (r === 'take') inv.use(1)
@@ -3173,11 +3457,22 @@ export class GameSession {
    */
   playerSpawned(playerId: string, x: number, z: number) {
     if (this.creative || !Number.isFinite(x) || !Number.isFinite(z)) return
-    this.sim.safeSpawn(playerId, x, z)
+    if (this.horror) this.sim.safeSpawn(playerId, x, z, HORROR_CALM, HORROR_CLEAR, HORROR_CALM)
+    else this.sim.safeSpawn(playerId, x, z)
   }
 
-  /** the player died: everything they carried falls where they stood */
+  /**
+   * the player died (the horror: they keep what they have, dying costs the walk back): everything they carried falls where they stood (One Block, lost to the void or out
+   * over it: by their own block, so a fall never costs what they had)
+   */
   playerDied(p: SimPlayer, inv: Inventory) {
+    if (this.horror) {
+      const over = inv.closeScreens()
+      if (over.length) this.sim.spawnItems(p.x, p.y - 1.2, p.z, over, 1)
+      return
+    }
+    const home = this.oneBlock && this.world.groundY(Math.floor(p.x), Math.floor(p.z), Math.floor(p.y)) < 0 ? (this.isleSpot(p.key ?? `guest:${p.id}`) ?? this.isleSpot('')) : null
+    if (home) p = { ...p, x: home.x, y: home.y + EYE_HEIGHT, z: home.z }
     // what carries the Curse of Fading is gone; half the experience (at most 200) drops as orbs
     const stacks = inv.takeEverything().filter(s => !enchLevel(s, 'fading'))
     if (stacks.length) this.sim.spawnItems(p.x, p.y - 1.2, p.z, stacks, 1.5)

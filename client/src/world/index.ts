@@ -9,13 +9,13 @@
  * are replayed on top. The result always converges to the server's state.
  */
 import * as THREE from 'three'
-import MobRenderer from '../mobs'
+import MobRenderer, { type MobSnapshot } from '../mobs'
 import VoxelTerrain from '../voxel'
 import Control from '../control'
 import Network, { type ChestView } from '../network'
 import { removalResult } from '../../../server/src/sim/removal.ts'
 import { FLAG_BABY, FLAG_SHEARED, FLAG_TAMED, MOB_DEFS, MobType } from '../../../server/src/sim/mobs.ts'
-import { B, LIGHT_EMIT, LIQUID, SOLID } from '../../../server/src/sim/blocks.ts'
+import { B, BLOCK_DEFS, LIGHT_EMIT, LIQUID, REPLACEABLE, SOLID } from '../../../server/src/sim/blocks.ts'
 import { FOOD } from '../../../server/src/sim/items.ts'
 import { XP_ORB } from '../../../server/src/sim/xp.ts'
 import { ITEM_REGISTRY } from '../../../server/src/sim/content/index.ts'
@@ -25,6 +25,21 @@ import LocalEffects from '../effects'
 import SignText from '../voxel/signText'
 import { BOAT_SEAT } from '../../../server/src/sim/boats.ts'
 import Rowing from './rowing'
+import Shots from './shots'
+import { fillGun, rayBlock, spendRound } from '../../../server/src/sim/guns.ts'
+import { GUN_BY_ID, type GunData } from '../../../server/src/sim/content/data/guns.ts'
+import { luckyOf } from '../../../server/src/sim/content/data/guns.ts'
+import { FLARE, buildKitOf } from '../../../server/src/sim/content/data/gear.ts'
+import { dirOf, kitCells } from '../../../server/src/sim/buildkits.ts'
+import { TURRET_MAG, type GearView } from '../../../server/src/sim/gear.ts'
+import { MUZZLE } from '../hand/guns'
+import type { EffectName } from '../audio/effects'
+import { stepKindOf } from '../audio/underfoot'
+import { EYE_HEIGHT } from '../../../server/src/sim/constants.ts'
+import { isMobile } from '../utils'
+import type { Grab } from '../../../server/src/sim/horror.ts'
+import type { BlockLabel } from '../network'
+import { getItem } from '../items'
 import { packSign, unpackSign } from '../../../server/src/sim/signs.ts'
 import Inventory, { applyInvOp, consumeForPlace, eatHeld, wearForAttack, wearForBreak, type InvOp, type InvSnapshot, type Slots } from '../inventory'
 import { cleanSlots } from '../../../server/src/sim/chests.ts'
@@ -32,6 +47,7 @@ import { MERGE, PARTNER_DY, PARTNER_ID, STRIP, bedPartner, isBed, isBedHead, use
 import { swapHeld, pickItemFor, HOTBAR_SIZE } from '../inventory'
 import { skyTimeOf } from '../../../server/src/sim/skyclock.ts'
 import { START_TIME } from '../../../server/src/sim/time.ts'
+import { quality } from '../bloxity/quality'
 import { AHEAD_MAX, type Ahead } from '../../../server/src/sim/ahead.ts'
 import { BIG_PART, MODEL_PART, bigPaintingParts, modelParts } from '../../../server/src/sim/shapes.ts'
 
@@ -48,14 +64,41 @@ const otherParts = (id: number, x: number, y: number, z: number) => {
   return parts
 }
 
+/** what each gun sounds like, and how far off it is heard */
+const GUN_SOUND: Record<string, EffectName> = { pistol: 'gun_pistol', smg: 'gun_light', shotgun: 'gun_shotgun', rifle: 'gun_rifle', sniper: 'gun_sniper', heavy_gun: 'gun_rifle', void_ray: 'gun_ray', flamethrower: 'gun_flame', mining_laser: 'gun_ray', gold_minigun: 'gun_light', antimatter: 'gun_ray' }
+/** a deeper or a higher voice for some of them (cents) */
+const GUN_TONE: Record<string, number> = { heavy_gun: -300, mining_laser: 500, antimatter: -900, gold_minigun: -200 }
+/** guns that throw out empty cases */
+const CASES = new Set(['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'heavy_gun', 'gold_minigun'])
+const GUN_HEARD = 60
+const kitLook = new THREE.Vector3()
+// scratch (a shot makes no objects)
+const shotUp = new THREE.Vector3()
+const shotRight = new THREE.Vector3()
+const aimRay = new THREE.Ray()
+/** down on the ground, dragged by the leg: how high the eyes are, how far behind the monster, how often it is heard (s) */
+const DRAG_EYE = 0.87
+const DRAG_BEHIND = 2.1
+/** ... and once it is over the edge: up to the very rim in this long (s) */
+const RIM_BEHIND = 1.1
+const RIM_TIME = 2.2
+const SCRAPE = 0.42
+/** touch: a shot goes to the creature this close to the crosshair (cosine: about 9 degrees), this far off at most */
+const SHOT_COS = 0.987
+const SHOT_FAR = 30
+/** a shot, played again over the server's bag */
+const SPEND = (inv: Inventory) => void spendRound(inv)
+
 export default class GameWorld {
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, terrain: VoxelTerrain, control: Control, network: Network) {
     this.camera = camera
     this.terrain = terrain
     this.control = control
     this.network = network
+    this.shots = new Shots(scene)
     this.renderer = new MobRenderer(scene, camera)
     this.renderer.openSky = (x, y, z) => terrain.world.topY(Math.floor(x), Math.floor(z)) < y
+    this.renderer.groundTop = (x, y, z) => terrain.world.groundY(x, z, y) + 1
     this.renderer.underRock = (x, y, z) => Math.min(1, Math.max(0, (terrain.world.topY(Math.floor(x), Math.floor(z)) - y - 3) / 10))
     // a mob in a cave: the light of the brightest lamp within 4 blocks (torches, lanterns, lava...), less the way to it
     this.renderer.lampAt = (x, y, z) => {
@@ -103,7 +146,24 @@ export default class GameWorld {
 
     // server events
     // (the answer to the player's own use of a block - a door, a lever - shows first: urgent)
-    network.onBlock = (x, y, z, id) => terrain.setBlock(x, y, z, id, this.awaited(x, y, z))
+    network.onBlock = (x, y, z, id) => {
+      if (this.horror && this.isOneBlock(x, y, z)) {
+        control.awaitBlock(x, y, z, 0)
+        terrain.setBlock(x, y, z, id, true)
+        return
+      }
+      terrain.setBlock(x, y, z, id, this.awaited(x, y, z))
+    }
+    network.onGrab = g => this.grabbed(g)
+    control.onLedge = () => {
+      control.survival.damage(1)
+      control.audio.playEffect('free')
+      this.onGrabbed?.('ledge', 0, 0)
+    }
+    network.onBlocks = list => {
+      this.oneBlocks = list
+      this.onOneBlocks?.()
+    }
     // the world streams per chunk: edits first, then the chunk (see Terrain remote mode)
     terrain.requestEdits = flat => network.requestChunks(flat)
     network.onChunkEdits = buf => terrain.receiveEdits(buf)
@@ -126,6 +186,7 @@ export default class GameWorld {
       for (let i = 0; i < blocks.length; i += 3) terrain.setBlock(blocks[i], blocks[i + 1], blocks[i + 2], B.air)
       control.audio.playSound('stone')
     }
+    network.onShot = m => this.shotSeen(m)
     network.onArrow = (fx, fy, fz, tx, ty, tz, t) => this.renderer.arrow(fx, fy, fz, tx, ty, tz, t)
     this.renderer.onArrowLand = (x, y, z) => {
       const p = this.camera.position
@@ -134,13 +195,17 @@ export default class GameWorld {
     network.onAttach = () => {
       this.seq = 0
       this.pending = []
-      // (a room just joined: nothing of the last one is ridden any more)
+      // (a room just joined: nothing of the last one is ridden any more, and nobody holds the player)
       this.letGo()
+      this.unhand()
     }
     // (joined, but the player not in yet: put in as they are, enterRoom)
     network.onInvState = (seq, snap, chest) => {
       if (this.local) this.bagIn = [seq, snap, chest]
       else this.takeBag(seq, snap, chest)
+    }
+    network.onInvOk = seq => {
+      while (this.pending.length && this.pending[0].seq <= seq) this.pending.shift()
     }
     // another player changed the chest we have open, or it is gone
     network.onChest = (key, slots) => {
@@ -152,8 +217,9 @@ export default class GameWorld {
     // attacks: a cart (or another thing of the room's) under the crosshair within reach. The islands have no
     // fights between players
     control.onAttack = (raycaster, maxDistance, crit, assist) => {
+      // (whoever has the player by the leg is right there: a blow never misses it)
       // touch: a creature close to the crosshair counts as aimed at (aiming by dragging is hard)
-      const id = this.renderer.pick(raycaster, maxDistance, this.ownBoat()) ?? (assist ? this.assistTarget(raycaster.ray, maxDistance) : null)
+      const id = this.holding ?? this.renderer.pick(raycaster, maxDistance, this.ownBoat()) ?? (assist ? this.assistTarget(raycaster.ray, maxDistance) : null)
       if (!id) return false
       this.attack(id, crit)
       const m = this.renderer.smoothed.get(id)
@@ -175,6 +241,17 @@ export default class GameWorld {
       return !!m && this.useMob(id, m.type, m.flags ?? 0, m.v ?? 0)
     }
     control.onShoot = (dx, dy, dz, power) => this.shoot(dx, dy, dz, power)
+    control.gun.onFire = (g, dx, dy, dz, aim) => this.fire(g, dx, dy, dz, aim)
+    control.gun.onReload = () => {
+      if (this.online) this.predict(inv => void fillGun(inv), seq => this.network.sendReload(seq))
+      else if (this.gallery) fillGun(this.inventory)
+    }
+    control.gun.onSound = what => control.audio.playEffect(what === 'empty' ? 'gun_empty' : what === 'reload' ? 'gun_reload' : 'gun_ready')
+    control.onOpenItem = () => this.openHeld()
+    network.onGear = v => {
+      this.gear = v
+      this.onGear?.()
+    }
     control.onGuard = on => this.guard(on)
     control.onWear = () => this.invOp({ op: 'wear' })
     control.onBucket = (x, y, z) => this.bucket(x, y, z)
@@ -184,6 +261,199 @@ export default class GameWorld {
     control.onEat = () => this.eat()
     control.onThrow = (dx, dy, dz) => this.throwPotion(dx, dy, dz)
     control.onInstant = (effect, amount) => this.effects.instant(effect, amount)
+  }
+
+  // ------------------------------------------------------------ the One Block horror (server/src/sim/horror.ts)
+
+  /** a One Block horror world */
+  horror = false
+  /** its airdrops and turrets (sim/gear.ts), and who draws them (horror/gear.ts) */
+  gear: GearView = { d: [], t: [] }
+  onGear: (() => void) | null = null
+  onTurretShot: ((x: number, y: number, z: number, tx: number, ty: number, tz: number) => void) | null = null
+  /** a word on why nothing happened */
+  onWord: ((text: string) => void) | null = null
+
+  /** the rounds of the turret at (x, y, z), -1: none there */
+  roundsOf(x: number, y: number, z: number) {
+    for (const t of this.gear.t) if (t[0] === x && t[1] === y && t[2] === z) return t[3]
+    return -1
+  }
+
+  private kitAt = 0
+  /** the held thing is used up: a lucky block, a flare, a build kit */
+  private openHeld() {
+    const id = this.inventory.held?.id
+    if (!this.online || !id) return
+    const kit = buildKitOf(id)
+    if (luckyOf(id)) this.predict(inv => void inv.take(1), seq => this.network.sendOpen(seq))
+    else if (id === FLARE) {
+      if (this.gear.d.length >= 3) return this.onWord?.('Open the airdrops that are here first')
+      this.predict(inv => void inv.take(1), seq => this.network.sendOpen(seq))
+    } else if (kit) {
+      // (Use held down: not the next one before the first is up)
+      const now = performance.now()
+      if (now - this.kitAt < 700) return
+      this.kitAt = now
+      const b = this.control.body
+      this.camera.getWorldDirection(kitLook)
+      const d = dirOf(kitLook.x, kitLook.z)
+      const x = Math.floor(b.x)
+      const y = Math.floor(b.y + 0.05)
+      const z = Math.floor(b.z)
+      const cells = kitCells(kit, d)
+      let free = 0
+      for (let i = 0; i < cells.length; i += 4) if (REPLACEABLE[this.terrain.getBlock(x + cells[i], y + cells[i + 1], z + cells[i + 2])]) free++
+      if (free < 4) return this.onWord?.('There is no room for it here')
+      this.predict(inv => void inv.take(1), seq => this.network.sendOpen(seq, { x, y, z, d }))
+      this.control.audio.playSound('wood')
+    }
+  }
+  /** everybody's block, and whose it is */
+  oneBlocks: BlockLabel[] = []
+  onOneBlocks?: () => void
+  /** the player's block is a lucky one now */
+  isLucky(v: { x: number; y: number; z: number } | null) {
+    return !!v && this.terrain.getBlock(v.x, v.y, v.z) === B.lucky_block
+  }
+  isOneBlock(x: number, y: number, z: number) {
+    for (const b of this.oneBlocks) if (b.x === x && b.y === y && b.z === z) return true
+    return false
+  }
+  /** the creature the player looks at (null: none within `far`) */
+  aimedMob(ray: THREE.Raycaster, far: number) {
+    const id = this.renderer.pick(ray, far, this.ownBoat())
+    return id ? this.mobSnapshot(id) : null
+  }
+  blockName(x: number, y: number, z: number) {
+    return getItem(BLOCK_DEFS[this.terrain.getBlock(x, y, z)]?.name)?.name ?? ''
+  }
+  /** a click on a furnace's slot, a trade (the inventory comes back with the server's answer) */
+  furnace(key: string, op: 'click' | 'right' | 'insert' | 'take', slot: string | null, i: number) {
+    if (this.online) this.predict(() => {}, seq => void this.network.sendFurnace(seq, key, op, slot, i))
+  }
+  trade(mobId: number, index: number) {
+    if (this.online) this.predict(() => {}, seq => this.network.sendTrade(seq, mobId, index))
+  }
+  /** the player died (what they carried falls), or is back */
+  died(dead: boolean) {
+    if (this.online) this.predict(() => {}, seq => this.network.sendDead(seq, dead))
+  }
+
+  /** the monster that holds the player ('' : none) */
+  private holder = ''
+  /** it is down over the edge, pulling */
+  private atEdge = false
+  private seat = { x: 0, y: 0, z: 0, eye: DRAG_EYE }
+  private seatFloor = 0
+  /** for how long, which way it was last, and the next scrape along the ground */
+  private heldT = 0
+  private edgeT = 0
+  private heldYaw = 0
+  private scrapeT = 0
+  private shake = 0
+  /** what became of the player in a monster's hands (it has had n of the `of` blows it takes); 'ledge': they caught the edge again */
+  onGrabbed?: (how: Grab['how'] | 'ledge', n: number, of: number) => void
+  /** the monster that holds the player, if it is there to be struck */
+  private get holding() {
+    return this.holder && this.renderer.smoothed.has(this.holder) ? this.holder : null
+  }
+  get holderId() {
+    return this.holder
+  }
+
+  private unhand() {
+    this.holder = ''
+    this.control.captive = null
+    this.atEdge = false
+  }
+
+  private grabbed(g: Grab) {
+    const c = this.control
+    const b = c.body
+    if (g.how === 'grab' && g.m !== null) {
+      this.holder = String(g.m)
+      this.atEdge = false
+      this.heldT = this.scrapeT = 0
+      this.seat.x = b.x
+      this.seat.y = this.seatFloor = b.y
+      this.seat.z = b.z
+      c.captive = this.seat
+      c.ledge = null
+      c.cancelUse()
+      // down on the ground (a Shroud lifts them as they stand)
+      this.seat.eye = this.renderer.smoothed.get(this.holder)?.type === MobType.shroud ? EYE_HEIGHT : DRAG_EYE
+    } else if (g.how === 'edge') {
+      this.atEdge = true
+      this.edgeT = 0
+    }
+    else if (g.how === 'tug') this.shake = 0.18
+    else if (g.how === 'free' || g.how === 'gone' || g.how === 'fling') {
+      const m = this.renderer.smoothed.get(this.holder)
+      const held = !!this.holder
+      const rim = this.atEdge
+      this.unhand()
+      if (!held || c.survival.dead) return
+      if (g.how === 'fling') {
+        const dx = g.dx ?? 0
+        const dz = g.dz ?? 0
+        const air = m?.type === MobType.shroud
+        // (the ground they were pulled from: that is what a quick hand catches)
+        if (!air) c.ledge = { x: this.seat.x, y: this.seatFloor + 0.02, z: this.seat.z, t: 0 }
+        b.vx = dx * 8
+        b.vz = dz * 8
+        b.vy = air ? 0 : 4.2
+        b.onGround = false
+      } else if (g.at) c.teleport(g.at[0], g.at[1] + 0.05, g.at[2])
+      // (kicked loose at the very edge: back from it, onto the land)
+      else if (rim && m) {
+        b.vx = Math.sin(m.ry) * 5
+        b.vz = Math.cos(m.ry) * 5
+        b.vy = 3
+        b.onGround = false
+      }
+    }
+    this.onGrabbed?.(g.how, g.n ?? 0, g.of ?? 0)
+  }
+
+  /** in a monster's hands: pulled along the ground behind it by the leg, up to the edge; or up under a Shroud */
+  private carried(delta: number) {
+    const m = this.renderer.smoothed.get(this.holder)
+    if (!m) return
+    const c = this.control
+    const s = this.seat
+    this.heldT += delta
+    // (gently at first: it goes round them to the side it pulls to)
+    const k = Math.min(1, delta * (this.heldT < 0.7 ? 5 : 9))
+    this.shake = Math.max(0, this.shake - delta)
+    // the one that pulls stays in view, its hands and the leg too: looked at first, then the view turns as it goes round
+    const yaw = Math.atan2(s.x - m.x, s.z - m.z)
+    if (this.heldT < 0.8) c.faceToward(m.x, m.y + (m.type === MobType.shroud ? 0.9 : 0.5), m.z)
+    else if (m.type !== MobType.shroud) c.turnBy(Math.atan2(Math.sin(yaw - this.heldYaw), Math.cos(yaw - this.heldYaw)))
+    this.heldYaw = yaw
+    const jolt = this.shake > 0 ? Math.sin(this.shake * 90) * 0.05 : 0
+    if (m.type === MobType.shroud) {
+      s.x += (m.x - s.x) * k + jolt
+      s.z += (m.z - s.z) * k
+      s.y += (Math.max(this.seatFloor, m.y - 1.55) - s.y) * k
+      return
+    }
+    if (!this.atEdge) this.seatFloor = m.y
+    else this.edgeT += delta
+    // (it pulls in heaves; nothing solid is pulled through)
+    const near = this.atEdge ? Math.min(1, this.edgeT / RIM_TIME) : 0
+    let d = DRAG_BEHIND + (RIM_BEHIND - DRAG_BEHIND) * near + 0.1 * Math.sin(this.heldT * 7)
+    const fx = Math.sin(m.ry)
+    const fz = Math.cos(m.ry)
+    const t = this.terrain
+    if (SOLID[t.getBlock(Math.floor(m.x + fx * d), Math.floor(this.seatFloor + 0.3), Math.floor(m.z + fz * d))]) d = 0.5
+    s.x += (m.x + fx * d - s.x) * k + jolt
+    s.z += (m.z + fz * d - s.z) * k
+    s.y += (this.seatFloor - s.y) * k
+    if (m.speed > 0.3 && (this.scrapeT -= delta) <= 0) {
+      this.scrapeT = SCRAPE
+      c.audio.playStep(stepKindOf(t.getBlock(Math.floor(s.x), Math.floor(s.y - 0.1), Math.floor(s.z))), 0.9, 0.62)
+    }
   }
 
   /** the local player's status effects (ticked by the game loop) */
@@ -364,6 +634,8 @@ export default class GameWorld {
    * for the room (onWait). The room's builds come in on them, the land staying (voxel goRemote).
    */
   local = false
+  /** who stands about in a place made here (the lobby's keepers) */
+  cast: Map<string, MobSnapshot> | null = null
   /** the sky's hour then: a new map's (a server that slept opens one), or as it was when the connection was lost */
   private localSky = START_TIME
   /** built (or taken down) before the room was in, in order; the record on this device has it too */
@@ -412,6 +684,14 @@ export default class GameWorld {
   /** the room's bag, with our newer actions on top */
   private takeBag(seq: number, snap: InvSnapshot, chest: ChestView | undefined) {
     const inv = this.inventory
+    inv.hold()
+    try {
+      this.replay(inv, seq, snap, chest)
+    } finally {
+      inv.release()
+    }
+  }
+  private replay(inv: Inventory, seq: number, snap: InvSnapshot, chest: ChestView | undefined) {
     inv.loadSnapshot(snap)
     // the server's copy of the open chest, then our newer actions on top of both
     if (chest && this.chest && chest.key === this.chest.key) {
@@ -420,7 +700,6 @@ export default class GameWorld {
     }
     this.pending = this.pending.filter(p => p.seq > seq)
     for (const p of this.pending) p.apply(inv)
-    inv.changed()
   }
 
   /** a block of one's own at once, on this device only: with its other parts (a door's top, a bed's head, a car) */
@@ -449,7 +728,7 @@ export default class GameWorld {
       const [hx, hz] = bedPartner(id, x, z)
       if (isBed(t.getBlock(hx, y, hz))) t.setBlock(hx, y, hz, B.air)
     }
-    t.setBlock(x, y, z, removalResult(t, x, y, z))
+    t.setBlock(x, y, z, removalResult(t, x, y, z, this.horror))
   }
 
   /** the pixel islands (sim/plots.ts): six players' islands in the sea, the event island between them */
@@ -515,6 +794,9 @@ export default class GameWorld {
 
   stop() {
     if (this.creative) this.setCreative(false)
+    this.unhand()
+    this.control.ledge = null
+    this.oneBlocks = []
     this.signs.clear()
     this.plot = NO_PLOT
     this.ahead = []
@@ -611,8 +893,12 @@ export default class GameWorld {
   /** apply now, send with a sequence number, replay until acknowledged */
   private predict(apply: (inv: Inventory) => void, send: (seq: number) => void) {
     const seq = ++this.seq
-    apply(this.inventory)
-    this.inventory.changed()
+    this.inventory.hold()
+    try {
+      apply(this.inventory)
+    } finally {
+      this.inventory.release()
+    }
     this.pending.push({ seq, apply })
     send(seq)
   }
@@ -630,13 +916,13 @@ export default class GameWorld {
     if (!this.online) {
       // (the bag before the room is in: this device's until the room's comes, enterRoom)
       if (!this.local) return
-      applyInvOp(this.inventory, op, { tableNear: true, cutterNear: true, altar: null, anvilNear: true, grindstoneNear: true, smithingNear: true, chest: null })
+      applyInvOp(this.inventory, op, { tableNear: true, cutterNear: true, altar: null, anvilNear: true, grindstoneNear: true, smithingNear: true, easy: this.horror, chest: null })
       this.inventory.changed()
       return
     }
     // replays read the chest at that moment (the latest server copy)
     this.predict(
-      inv => applyInvOp(inv, op, { tableNear: true, cutterNear: true, altar: null, anvilNear: true, grindstoneNear: true, smithingNear: true, chest: this.chest?.slots ?? null }),
+      inv => applyInvOp(inv, op, { tableNear: true, cutterNear: true, altar: null, anvilNear: true, grindstoneNear: true, smithingNear: true, easy: this.horror, chest: this.chest?.slots ?? null }),
       seq => this.network.sendInv(seq, op)
     )
     if (op.op === 'close') this.chest = null
@@ -687,6 +973,15 @@ export default class GameWorld {
     const action = useAction(id, held?.id, x, y, z, (bx, by, bz) => this.terrain.getBlock(bx, by, bz))
     if (!action) return false
     if (!this.online) return this.wait()
+    if (action === 'load') {
+      const n = Math.min(TURRET_MAG - this.roundsOf(x, y, z), this.inventory.count('ammo'))
+      if (n <= 0) {
+        this.onWord?.(this.inventory.count('ammo') ? 'It is full' : 'You carry no ammo for it')
+        return false
+      }
+      this.predict(inv => void inv.remove('ammo', Math.min(n, inv.count('ammo'))), seq => this.network.sendUse(seq, x, y, z))
+      return true
+    }
     {
       // till and strip at once (the server decides dry / wet farmland); bone meal and picking wait
       // for the server's result
@@ -737,9 +1032,12 @@ export default class GameWorld {
 
   private breakNow(x: number, y: number, z: number, id: number) {
     if (!this.online) return this.local ? this.takeDown(x, y, z) : undefined
+    // the One Block is never gone: the next one is in its place with the server's answer (whoever stands on it does not fall)
+    if (this.horror && this.isOneBlock(x, y, z)) this.control.awaitBlock(x, y, z, 1500)
     // apply at once; the server echoes the final block (or corrects us)
-    this.terrain.setBlock(x, y, z, removalResult(this.terrain, x, y, z))
+    else this.terrain.setBlock(x, y, z, removalResult(this.terrain, x, y, z, this.horror))
     this.predict(inv => wearForBreak(inv, id), seq => this.network.sendBreak(seq, x, y, z))
+    this.onDug?.(id)
   }
 
   placeBlock(x: number, y: number, z: number, id: number) {
@@ -754,17 +1052,18 @@ export default class GameWorld {
       this.terrain.setBlock(hx, y, hz, id + (B.bed_head_n - B.bed_foot_n))
     }
     this.predict(inv => void consumeForPlace(inv, id), seq => this.network.sendPlace(seq, x, y, z, id))
+    this.onPut?.()
   }
 
   /**
    * touch aim assist: the hostile creature nearest the crosshair (within 25 degrees) and within reach,
    * with nothing solid in between; null when there is none. No allocation.
    */
-  private assistTarget(ray: THREE.Ray, reach: number): string | null {
+  private assistTarget(ray: THREE.Ray, reach: number, near = 0.906): string | null {
     const o = ray.origin
     const d = ray.direction
     let best: string | null = null
-    let bestCos = 0.906
+    let bestCos = near
     for (const [id, m] of this.renderer.smoothed) {
       const def = MOB_DEFS[m.type as keyof typeof MOB_DEFS]
       if (!def?.hostile || m.dieAt) continue
@@ -789,7 +1088,9 @@ export default class GameWorld {
   }
 
   attack(mobId: string, crit = false) {
-    if (this.online) this.predict(inv => wearForAttack(inv), seq => this.network.sendAttack(seq, Number(mobId), crit))
+    if (!this.online) return
+    this.predict(inv => wearForAttack(inv), seq => this.network.sendAttack(seq, Number(mobId), crit))
+    this.onStrike?.(Number(mobId))
   }
 
   /** let go of the bow (the server traces the arrow; the browser predicts the arrow used up) */
@@ -810,6 +1111,119 @@ export default class GameWorld {
         },
         seq => this.network.sendShoot(seq, dx, dy, dz, power)
       )
+  }
+
+  /** streaks, flashes and sparks of every shot */
+  readonly shots: Shots
+  /** the own gun went off (the hand kicks) */
+  onOwnShot: (() => void) | null = null
+  /** what an own shot hit: the damage in all, a head among them, the creature's number */
+  onShotHit: ((damage: number, head: boolean, id: number) => void) | null = null
+  /** the player struck a creature by hand; dug a block out; put one down (what their quests count: horror/play.ts) */
+  onStrike: ((id: number) => void) | null = null
+  onDug: ((id: number) => void) | null = null
+  onPut: (() => void) | null = null
+
+  /** the lobby's shooting range while a round runs (horror/range.ts): there the shots are this device's own */
+  gallery: { hit(x: number, y: number, z: number, dx: number, dy: number, dz: number, far: number): number; fired(): void } | null = null
+
+  /** the held gun fires: shown and heard at once, the server says what it hit (shotSeen) */
+  private fire(g: GunData, dx: number, dy: number, dz: number, aim: boolean) {
+    const own = this.online ? null : this.gallery
+    if (!this.online && !own) return
+    // (the screens hear of every tenth of the magazine: the rounds box looks for itself, and a slow phone's
+    // hotbar has better things to do eleven times a second)
+    // the one that holds the player, or on touch a monster near the crosshair: the shot goes there
+    const p = this.camera.position
+    let at = this.holding
+    if (!at && isMobile && !own && !g.mine) at = this.assistTarget(aimRay.set(p, shotRight.set(dx, dy, dz)), Math.min(SHOT_FAR, g.range), SHOT_COS)
+    const m = at ? this.renderer.smoothed.get(at) : null
+    if (m) {
+      const def = MOB_DEFS[m.type as keyof typeof MOB_DEFS]
+      const ax = m.x - p.x
+      const az = m.z - p.z
+      const far = Math.hypot(ax, az)
+      const y = p.y + dy * far - m.y
+      // (aimed well already, at its head perhaps: as it is)
+      if (Math.abs(p.x + dx * far - m.x) > def.width * 0.45 || Math.abs(p.z + dz * far - m.z) > def.width * 0.45 || y < 0.1 || y > def.height - 0.05) {
+        const ay = m.y + def.height * (at === this.holder && this.atEdge ? 0.88 : 0.6) - p.y
+        const len = Math.hypot(far, ay) || 1
+        dx = ax / len
+        dy = ay / len
+        dz = az / len
+      }
+      if (isMobile) this.control.faceToward(m.x, m.y + def.height * 0.6, m.z)
+    }
+    const inv = this.inventory
+    inv.hold()
+    spendRound(inv)
+    inv.release(this.control.gun.rounds % Math.ceil(g.mag / 10) === 0)
+    if (!own) {
+      const seq = ++this.seq
+      this.pending.push({ seq, apply: SPEND })
+      this.network.sendFire(seq, dx, dy, dz, aim)
+    }
+    this.onOwnShot?.()
+    this.control.audio.playEffect(GUN_SOUND[g.id], (Math.random() - 0.5) * 120 + (GUN_TONE[g.id] ?? 0))
+    shotRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion)
+    shotUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion)
+    // (the muzzle in the hand: right of and below the eye, or just below it through the sights)
+    const out = 0.5 + MUZZLE[g.id]
+    const r = aim ? 0 : 0.24
+    const u = aim ? -0.1 : -0.17
+    const mx = p.x + dx * out + shotRight.x * r + shotUp.x * u
+    const my = p.y + dy * out + shotRight.y * r + shotUp.y * u
+    const mz = p.z + dz * out + shotRight.z * r + shotUp.z * u
+    this.shots.flash(mx, my, mz, g.id, g.pellets > 1 || g.damage > 20)
+    if (CASES.has(g.id) && quality.get().name !== 'LOW') this.shots.shell(p.x + dx * 0.55 + shotRight.x * 0.3 + shotUp.x * u, p.y + dy * 0.55 + shotRight.y * 0.3 + shotUp.y * u, p.z + dz * 0.55 + shotRight.z * 0.3 + shotUp.z * u, shotRight.x, shotRight.z)
+    const stray = g.spread * (aim ? 0.33 : 1)
+    for (let k = 0; k < (own ? g.pellets : Math.min(5, g.pellets)); k++) {
+      const ux = dx + (Math.random() - 0.5) * 2 * stray
+      const uy = dy + (Math.random() - 0.5) * 2 * stray
+      const uz = dz + (Math.random() - 0.5) * 2 * stray
+      let far = rayBlock(this.terrain, p.x, p.y, p.z, ux, uy, uz, g.range)
+      if (own) far = own.hit(p.x, p.y, p.z, ux, uy, uz, far)
+      if (k < 5) this.shots.bullet(mx, my, mz, p.x + ux * far, p.y + uy * far, p.z + uz * far, g.id, far < g.range)
+    }
+    own?.fired()
+  }
+
+  /** a shot the server fired: another player's is drawn and heard, the own one says what it hit */
+  private shotSeen(m: { by: string; gun: string; f: number[]; e: number[]; h: number[] }) {
+    const now = performance.now()
+    let damage = 0
+    let head = false
+    let id = 0
+    let most = 0
+    for (let i = 0; i < m.h.length; i += 3) {
+      damage += m.h[i + 1]
+      head ||= m.h[i + 2] === 1
+      if (m.h[i + 1] > most) {
+        most = m.h[i + 1]
+        id = m.h[i]
+      }
+      const s = this.renderer.smoothed.get(String(m.h[i]))
+      if (s) s.hurtAt = now
+    }
+    if (m.by === this.network.room?.sessionId) {
+      if (damage) this.onShotHit?.(damage, head, id)
+      return
+    }
+    const g = GUN_BY_ID.get(m.gun)
+    if (!g) return
+    const [x, y, z] = m.f
+    if (m.by.startsWith('turret:')) this.onTurretShot?.(Math.floor(x), Math.floor(y), Math.floor(z), m.e[0], m.e[1], m.e[2])
+    for (let i = 0; i + 2 < m.e.length && i < 15; i += 3) {
+      const len = Math.hypot(m.e[i] - x, m.e[i + 1] - y, m.e[i + 2] - z) || 1
+      // (from the gun in their hands: a little ahead of and under the eye)
+      const k = Math.min(0.8, len / 2) / len
+      const sx = x + (m.e[i] - x) * k
+      const sy = y - 0.2 + (m.e[i + 1] - y) * k
+      const sz = z + (m.e[i + 2] - z) * k
+      if (!i) this.shots.flash(sx, sy, sz, m.gun, g.pellets > 1)
+      this.shots.bullet(sx, sy, sz, m.e[i], m.e[i + 1], m.e[i + 2], m.gun, true)
+    }
+    this.control.audio.playEffectAt(GUN_SOUND[m.gun], x, y, z, GUN_HEARD)
   }
 
   /** a shield up / down */
@@ -859,6 +1273,7 @@ export default class GameWorld {
   update(delta: number) {
     const cam = this.camera.position
     this.signs.update(delta, cam.x, cam.y, cam.z)
+    if (this.holder) this.carried(delta)
     if (this.boating) this.row(delta)
     // riding: the body follows the cart as drawn (smoothed)
     else if (this.riding !== null) {
@@ -881,10 +1296,11 @@ export default class GameWorld {
         this.network.sendStats(this.control.survival.toJSON())
       }
       this.renderer.hurtRecent = this.hurtNetwork
+      this.renderer.captor = this.holder
       this.syncRoomSigns(room.state.signs, delta)
       this.renderer.update(room.state.mobs ?? null, room.state.items ?? null, delta)
       return
     }
-    this.renderer.update(null, null, delta)
+    this.renderer.update(this.cast, null, delta)
   }
 }

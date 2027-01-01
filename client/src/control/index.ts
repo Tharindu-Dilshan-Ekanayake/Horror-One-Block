@@ -52,6 +52,7 @@ import { isRail } from '../../../server/src/sim/rails.ts'
 import { enchLevel, protectionFactor, skySet, wornLevel } from '../../../server/src/sim/enchant.ts'
 import { effectLevel, jumpBonus, miningFactor, speedFactor } from '../../../server/src/sim/effects.ts'
 import { EYE_HEIGHT, PLAYER_HALF_WIDTH, PLAYER_HEIGHT } from '../../../server/src/sim/constants.ts'
+import GunHand from './guns'
 import { BACKPACK, durabilityOf } from '../../../server/src/sim/items.ts'
 import { ITEM_REGISTRY } from '../../../server/src/sim/content/index.ts'
 import { CRIT_CHARGE, bowPower, chargeOf } from '../../../server/src/sim/combat.ts'
@@ -119,7 +120,7 @@ const BOW_ZOOM = 0.12
 const itemUse = (id: string | null | undefined) => (id ? ITEM_REGISTRY.get(id)?.use : undefined)
 const isArmor = (id: string | null | undefined) => !!id && !!ITEM_REGISTRY.get(id)?.armor
 /** a worn item about to break (a few uses left): its going is a snap */
-const nearBreak = (s: ItemStack | null | undefined) => !!s && s.damage !== undefined && s.damage >= durabilityOf(s.id) - 4
+const nearBreak = (s: ItemStack | null | undefined) => !!s && s.damage !== undefined && itemUse(s.id) !== 'gun' && s.damage >= durabilityOf(s.id) - 4
 
 // scratch (no allocation per frame)
 const CENTER = new THREE.Vector2(0, 0)
@@ -208,7 +209,7 @@ export default class Control {
   private placeInterval?: ReturnType<typeof setInterval>
   attackCd = 0
   /** a held right-click in progress: drawing the bow, holding a shield up, eating ('' = none) */
-  using: '' | 'bow' | 'shield' | 'eat' = ''
+  using: '' | 'bow' | 'shield' | 'eat' | 'aim' = ''
   /** seconds into it */
   useTime = 0
   private useSlot = -1
@@ -219,6 +220,8 @@ export default class Control {
   private speedFov = 0
   /** Options: Speed FOV */
   speedFovOn = true
+  /** blocks break this many times as fast (the horror: digging is not what it is about) */
+  quick = 1
   /**
    * Boxity events (knobs, main.ts sets them; 1 = as usual): walking and running speed, jump height,
    * gravity (lower: floatier jumps, slower falls, a fall hurts as from that much lower), mining speed,
@@ -250,6 +253,8 @@ export default class Control {
    * server decides; this keeps a refused block from flickering in and says why at once (onRefused).
    */
   mayEdit: ((x: number, z: number) => boolean) | null = null
+  /** only walking about (the lobby): nothing is aimed at, struck, dug or used, and nobody goes hungry */
+  strolling = false
   /** a block nobody may break, on the player's own island too (its shore) */
   isFixed: ((x: number, y: number, z: number) => boolean) | null = null
   /** may a boat be put down at column (x, z)? (the sea too) */
@@ -273,6 +278,33 @@ export default class Control {
   others: { data: Float32Array; count: number } | null = null
   /** where falling out of the world brings the player (their island); null: the sky above */
   voidSpot: { x: number; y: number; z: number } | null = null
+  /** falling below this height is falling out of the world, and how much it hurts */
+  voidY = -64
+  voidHarm = 4
+  /** they fell out of the world, and are back (or dead) */
+  onVoid: (() => void) | null = null
+  /**
+   * the horror: a monster has hold of the player and this is where (world/index.ts moves it each frame; eye: how
+   * high their eyes are, low when they are down on the ground). They look round, strike and shoot, but do not walk
+   */
+  captive: { x: number; y: number; z: number; eye: number } | null = null
+  /** thrown over this edge a moment ago (`t` s): jump in time catches it again (onLedge) */
+  ledge: { x: number; y: number; z: number; t: number } | null = null
+  onLedge: (() => void) | null = null
+  /** a block just broken whose next one the world has not said yet: not mined till then (awaitBlock) */
+  private waitX = 0
+  private waitY = -1
+  private waitZ = 0
+  private waitUntil = 0
+  awaitBlock(x: number, y: number, z: number, ms: number) {
+    this.waitX = x
+    this.waitY = y
+    this.waitZ = z
+    this.waitUntil = performance.now() + ms
+  }
+  /** a furnace to open, a bed to sleep in (null: worlds without them) */
+  onOpenFurnace: ((x: number, y: number, z: number) => void) | null = null
+  onUseBed: ((x: number, y: number, z: number) => void) | null = null
   /** content phase 12: gliding on glider wings; the jump key as it was last frame */
   gliding = false
   private jumpWas = false
@@ -300,6 +332,10 @@ export default class Control {
   private turnLeft = 0
   /** let go of a drawn bow: the look direction and the draw (0..1) */
   onShoot: ((dx: number, dy: number, dz: number, power: number) => void) | null = null
+  /** the held gun (trigger, reload, sights) */
+  readonly gun = new GunHand(this)
+  /** open the held lucky block */
+  onOpenItem: (() => void) | null = null
   /** a shield goes up / down */
   onGuard: ((on: boolean) => void) | null = null
   /** right-click with armour: put it on */
@@ -448,7 +484,7 @@ export default class Control {
     }
   }
 
-  private releaseKeys() {
+  releaseKeys() {
     for (const k in this.keys) (this.keys as Record<string, boolean>)[k] = false
     this.sprintHeld = this.sprintTap = false
   }
@@ -457,8 +493,10 @@ export default class Control {
 
   mousedownHandler = (e: { button: number; preventDefault: () => void }) => {
     e.preventDefault()
-    if (!this.active || this.survival.dead) return
+    if (!this.active || this.survival.dead || this.strolling) return
     if (e.button === 0) {
+      // a gun fires (through its sights too)
+      if (!this.emptyHanded && this.gun.press()) return
       // no swinging while drawing / blocking / eating (a touch hold stops it and goes on)
       if (this.using) {
         if (!isMobile) return
@@ -492,6 +530,7 @@ export default class Control {
 
   mouseupHandler = (e?: { button: number }) => {
     if (!e || e.button === 0) {
+      this.gun.release()
       this.mining = false
       this.miningProgress = 0
       this.highlight.setProgress(0)
@@ -506,6 +545,11 @@ export default class Control {
   }
 
   // ------------------------------------------------------------ combat
+
+  /** held by a monster with nothing in the gun: the gun itself hits */
+  private get emptyHanded() {
+    return !!this.captive && !!this.gun.gun && this.gun.rounds <= 0
+  }
 
   /** 0..1: how charged the next swing is (the attack indicator under the crosshair) */
   get attackCharge() {
@@ -554,7 +598,7 @@ export default class Control {
   }
   /** Attack held, not mining: strike again once the swing is fully charged (a creature in reach) */
   strikeIfReady() {
-    if (this.mining || this.using || this.survival.dead || this.attackCharge < 0.95) return false
+    if (this.mining || this.using || (this.gun.gun && !this.emptyHanded) || this.survival.dead || this.attackCharge < 0.95) return false
     return this.tryAttack()
   }
   /** the Use button: like the right mouse button (place, use, eat, draw the bow, raise the shield) */
@@ -579,6 +623,13 @@ export default class Control {
     this.turnYaw = Math.atan2(-dx, -dz)
     this.turnPitch = Math.atan2(dy, Math.hypot(dx, dz))
     this.turnLeft = 0.15
+  }
+  /** the view round by `by` (radians) at once: whoever drags the player stays where they look */
+  turnBy(by: number) {
+    turnEuler.setFromQuaternion(this.camera.quaternion)
+    turnEuler.y += by
+    this.turnYaw += by
+    this.camera.quaternion.setFromEuler(turnEuler)
   }
   private updateTurn(dt: number) {
     if (this.turnLeft <= 0) return
@@ -713,7 +764,7 @@ export default class Control {
   /** the targeted block opens or is used by a right-click (that comes before a bow or shield) */
   private targetOpens() {
     const t = this.target
-    return t.valid && (t.id === B.crafting_table || isContainer(t.id))
+    return t.valid && (t.id === B.crafting_table || t.id === B.supply_crate || t.id === B.turret || isContainer(t.id))
   }
 
   /** a bow (with arrows) draws, a shield goes up: in the hand, or in the off hand when the hand has no use */
@@ -723,6 +774,15 @@ export default class Control {
     const use = itemUse(inv.held?.id)
     if (use === 'bow') {
       if (this.hasArrows()) this.beginUse('bow')
+      return true
+    }
+    if (use === 'gun') {
+      if (!this.gun.reloading) this.beginUse('aim')
+      return true
+    }
+    if (use === 'open') {
+      this.onOpenItem?.()
+      this.onSwing?.()
       return true
     }
     // potions and milk: drunk like food is eaten; splash potions fly at once
@@ -751,13 +811,14 @@ export default class Control {
     return true
   }
 
-  private beginUse(kind: 'bow' | 'shield' | 'eat') {
+  private beginUse(kind: 'bow' | 'shield' | 'eat' | 'aim') {
     this.using = kind
     this.useTime = 0
     this.useSlot = this.inventory.selected
     this.useId = this.inventory.held?.id ?? ''
     this.biteTimer = 0.25
     this.mining = false
+    if (kind === 'aim') this.baseFov = this.camera.fov / (1 + this.speedFov)
     if (kind === 'bow') {
       this.baseFov = this.camera.fov / (1 + this.speedFov)
       this.audio.playEffect('draw')
@@ -768,7 +829,7 @@ export default class Control {
   /** Options: FOV (a drawn bow zooms in from it) */
   setFov(fov: number) {
     this.baseFov = fov
-    if (this.using === 'bow') return
+    if (this.using === 'bow' || this.using === 'aim') return
     this.camera.fov = fov * (1 + this.speedFov)
     this.camera.updateProjectionMatrix()
   }
@@ -778,6 +839,10 @@ export default class Control {
     const kind = this.using
     if (!kind) return
     this.using = ''
+    if (kind === 'aim') {
+      this.camera.fov = this.baseFov * (1 + this.speedFov)
+      this.camera.updateProjectionMatrix()
+    }
     if (kind === 'bow') {
       this.camera.fov = this.baseFov * (1 + this.speedFov)
       this.camera.updateProjectionMatrix()
@@ -807,8 +872,8 @@ export default class Control {
     if (want === this.speedFov) return
     this.speedFov += (want - this.speedFov) * (1 - Math.exp(-dt * 6))
     if (Math.abs(want - this.speedFov) < 0.001) this.speedFov = want
-    // a drawn bow sets its own zoom
-    if (this.using === 'bow') return
+    // a drawn bow and a gun's sights set their own zoom
+    if (this.using === 'bow' || this.using === 'aim') return
     this.camera.fov = this.baseFov * (1 + this.speedFov)
     this.camera.updateProjectionMatrix()
   }
@@ -829,7 +894,15 @@ export default class Control {
       return
     }
     this.useTime += dt
-    if (this.using === 'bow') {
+    if (this.using === 'aim') {
+      // the sights: nearer in a sixth of a second
+      const zoom = this.gun.gun?.zoom ?? 1
+      const fov = this.baseFov / (1 + (zoom - 1) * Math.min(1, this.useTime * 6))
+      if (Math.abs(this.camera.fov - fov) > 0.05) {
+        this.camera.fov = fov
+        this.camera.updateProjectionMatrix()
+      }
+    } else if (this.using === 'bow') {
       const fov = this.baseFov * (1 - BOW_ZOOM * bowPower(this.useTime))
       if (Math.abs(this.camera.fov - fov) > 0.05) {
         this.camera.fov = fov
@@ -897,6 +970,14 @@ export default class Control {
         this.onOpenChest?.(t.x, t.y, t.z)
         return
       }
+      if (this.onOpenFurnace && isFurnace(t.id)) {
+        this.onOpenFurnace(t.x, t.y, t.z)
+        return
+      }
+      if (this.onUseBed && isBed(t.id)) {
+        this.onUseBed(t.x, t.y, t.z)
+        return
+      }
     }
     // a cart goes onto the rail looked at
     if (def && (def.id === 'minecart' || def.id === 'chest_minecart' || def.id === 'funnel_minecart')) {
@@ -928,8 +1009,9 @@ export default class Control {
     if (action) {
       const opens = action === 'toggle' && SHAPE_OPEN[TOGGLE[t.id]] === 1
       if (this.onUse?.(t.x, t.y, t.z)) {
-        if (action === 'toggle') this.audio.playEffect(CIRCUIT_KIND[t.id] ? 'click' : opens ? 'open' : 'close')
-        else this.audio.playSound(action === 'strip' ? 'wood' : action === 'till' ? 'dirt' : action === 'harvest' ? 'leaf' : 'grass')
+        if (action === 'load') this.audio.playEffect('gun_reload')
+        else if (action === 'toggle') this.audio.playEffect(CIRCUIT_KIND[t.id] ? 'click' : opens ? 'open' : 'close')
+        else this.audio.playSound(action === 'strip' || action === 'crate' ? 'wood' : action === 'till' ? 'dirt' : action === 'harvest' ? 'leaf' : 'grass')
         this.onSwing?.()
       }
       return
@@ -1201,7 +1283,8 @@ export default class Control {
     // blocks off the player's own island never break, nor its shore (said once per press: onRefused)
     const refused = this.mining && t.valid && ((!!this.mayEdit && !this.mayEdit(t.x, t.z)) || !!this.isFixed?.(t.x, t.y, t.z))
     if (refused) this.onRefused?.()
-    if (!this.mining || !t.valid || this.breakCooldown > 0 || refused) {
+    const waits = t.valid && t.y === this.waitY && t.x === this.waitX && t.z === this.waitZ && performance.now() < this.waitUntil
+    if (!this.mining || !t.valid || this.breakCooldown > 0 || refused || waits) {
       this.highlight.setProgress(0)
       if (!t.valid) this.miningProgress = 0
       return
@@ -1215,7 +1298,7 @@ export default class Control {
     const base = breakSeconds(t.id, tool, enchLevel(this.inventory.held, 'swiftcut'))
     if (!Number.isFinite(base)) return
     // creative: every block (that can be broken at all) goes at once
-    const seconds = this.survival.creative ? 0 : base / (miningFactor(this.inventory.effects, this.now()) * this.rules.miningSpeed)
+    const seconds = this.survival.creative ? 0 : base / (miningFactor(this.inventory.effects, this.now()) * this.rules.miningSpeed * this.quick)
     // every block takes its time to break (flying too), the same in single player and multiplayer
     this.miningProgress += seconds === 0 ? 1 : dt / seconds
     this.highlight.setProgress(Math.min(0.999, this.miningProgress))
@@ -1402,7 +1485,7 @@ export default class Control {
     this.sprinting = !dead && (flying ? k.sprint && !this.sprintHeld : k.sprint) && k.forward && !k.sneak && !this.using && (this.survival.hunger > 6 || flying)
     const sneaking = k.sneak && !flying
     let speed = flying ? (this.sprinting ? FLY_SPRINT : FLY) : sneaking ? SNEAK * (1 + 0.5 * wornLevel(this.inventory.equip, 'hushstep')) : this.sprinting ? SPRINT : WALK
-    if (this.using && !flying) speed *= USE_SLOW
+    if (this.using && !flying) speed *= this.using === 'aim' ? 0.6 : USE_SLOW
     if (!flying) speed *= speedFactor(this.inventory.effects, this.now()) * this.rules.moveSpeed
     if (this.inWater && !flying) speed *= 0.55 * (1 + wornLevel(this.inventory.equip, 'tidestride') / 3)
     if (this.inLava && !flying) speed *= 0.35
@@ -1586,11 +1669,24 @@ export default class Control {
     }
 
     // the void: back up into the sky above (the islands: back onto the player's own)
-    if (b.y < -64) {
-      this.survival.damage(4)
+    if (b.y < this.voidY) {
+      this.ledge = null
+      this.survival.damage(this.voidHarm)
       const s = this.voidSpot
       if (s) this.teleport(s.x, s.y, s.z)
       else if (!this.survival.dead) this.teleport(b.x, 100, b.z)
+      this.onVoid?.()
+    }
+
+    // thrown over an edge: jump in the first moment and a hand is back on it
+    const l = this.ledge
+    if (l && (l.t += dt) > 0.12) {
+      if (l.t > 0.95 || dead || b.onGround) this.ledge = null
+      else if (k.jump && !this.jumpWas) {
+        this.ledge = null
+        this.teleport(l.x, l.y, l.z)
+        this.onLedge?.()
+      }
     }
 
     this.jumpWas = k.jump
@@ -1708,6 +1804,34 @@ export default class Control {
     }
     // the land round the player still being drawn behind the world-entering screen: wait on the block
     if (this.held) return
+    this.gun.tick(dt)
+
+    // in a monster's grip: carried along, free to look, strike and pull
+    const held = this.captive
+    if (held && !this.survival.dead) {
+      const b = this.body
+      this.sitting = null
+      b.x = held.x
+      b.y = held.y
+      b.z = held.z
+      b.vx = b.vy = b.vz = 0
+      b.onGround = true
+      this.fallStart = b.y
+      this.wasAirborne = false
+      this.stepOffset = 0
+      this.inWater = this.inLava = this.eyeInWater = this.eyeInLava = false
+      this.mining = false
+      this.eyeHeight += (held.eye - this.eyeHeight) * (1 - Math.exp(-dt * 9))
+      this.syncCamera()
+      this.jumpWas = this.keys.jump
+      this.updateTarget()
+      this.updateUse(dt)
+      this.watchBreaks()
+      if (this.attackCd > 0) this.attackCd -= dt
+      this.updateTurn(dt)
+      this.survival.tick(dt)
+      return
+    }
 
     // sitting on a chair: the body rests on the seat (feet a quarter block below the chair's cell, the eye
     // 0.87 over the seat); jump or sneak gets up; the chair gone, the player is up too
@@ -1776,6 +1900,7 @@ export default class Control {
       this.updateBody(dt / steps)
       this.updateHazards(dt / steps)
     }
+    if (this.strolling) return
     this.updateTarget()
     this.updateMining(dt)
     this.updateUse(dt)

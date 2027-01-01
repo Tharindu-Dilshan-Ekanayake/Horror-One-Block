@@ -272,6 +272,42 @@ const bowl = (fill?: Pal, bits?: [Pal, [number, number][]]) =>
     ...(bits ? [{ shape: any(...bits[1].map(([x, y]) => circle(x, y, 0.75))), pal: bits[0] }] : [])
   ])
 
+/** a lucky block of one kind: its colour, a white question mark */
+const luckyIcon = (o: string, d: string, m: string, l: string) =>
+  render([
+    { shape: poly([[1.5, 1.5], [14.5, 1.5], [14.5, 14.5], [1.5, 14.5]]), pal: { o, d, m, l } },
+    { shape: any(seg(5.5, 5, 6.5, 4, 0.7), seg(6.5, 4, 9.5, 4, 0.7), seg(9.5, 4, 10.3, 5.5, 0.7), seg(10.3, 5.5, 8, 8.3, 0.75), seg(8, 8.3, 8, 9.2, 0.7), circle(8, 12, 0.95)), pal: { o, d: '#ffffff', m: '#ffffff', l: '#ffffff' } }
+  ])
+
+const gunIcons = (): Record<string, LazyIcon> => {
+  const steel: Pal = { o: '#0c0d10', d: '#33363d', m: '#555a64', l: '#8a919e' }
+  const dark: Pal = { o: '#08080a', d: '#1c1d21', m: '#2f3138', l: '#4c505a' }
+  const green: Pal = { o: '#14180c', d: '#3a4628', m: '#566640', l: '#7f925e' }
+  const tan: Pal = { o: '#2a2212', d: '#6e5f3e', m: '#94825a', l: '#c0ae82' }
+  const violet: Pal = { o: '#160a2a', d: '#40246c', m: '#6a3cab', l: '#a878ee' }
+  const glow: Pal = { o: '#40246c', d: '#b06bff', m: '#dcb8ff', l: '#ffffff' }
+  const red: Pal = { o: '#2a0806', d: '#7a1c12', m: '#b8321f', l: '#ee6a48' }
+  const flame: Pal = { o: '#a8300a', d: '#ff6a1c', m: '#ffb02e', l: '#fff2b0' }
+  const orange: Pal = { o: '#3a2006', d: '#9a5c10', m: '#d98a1c', l: '#ffc05a' }
+  const gold: Pal = { o: '#4a3206', d: '#a8780e', m: '#e8b42c', l: '#fff0a0' }
+  const white: Pal = { o: '#1c2a30', d: '#a4b4bc', m: '#dce6ea', l: '#ffffff' }
+  const cyan: Pal = { o: '#0c5a68', d: '#1cb8d0', m: '#39e6ff', l: '#d8fcff' }
+  const box = (x0: number, y0: number, x1: number, y1: number) => poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+  return {
+    pistol: render([{ shape: poly([[3, 7], [7, 7], [6, 14], [2, 14]]), pal: dark }, { shape: box(2, 3.5, 14.5, 7.4), pal: steel }, { shape: seg(7.5, 9.5, 9, 8, 0.5), pal: dark }]),
+    smg: render([{ shape: any(box(7, 8, 9.6, 14.6), poly([[3.5, 8], [6, 8], [5.4, 12.6], [2.8, 12.6]])), pal: dark }, { shape: box(2, 4, 12, 8.4), pal: steel }, { shape: box(12, 5.4, 15.6, 7.2), pal: dark }, { shape: any(box(0.4, 5, 2, 9.6)), pal: dark }]),
+    shotgun: render([{ shape: poly([[0.5, 7.5], [5, 6], [6, 9], [1, 12.4]]), pal: PLANK }, { shape: box(4.6, 5.4, 8.4, 9), pal: steel }, { shape: box(8, 5.2, 15.8, 6.9), pal: dark }, { shape: box(9, 7, 13, 9.2), pal: PLANK }]),
+    sniper: render([{ shape: poly([[0.4, 7.6], [6, 7], [6, 9.6], [0.4, 11.8]]), pal: green }, { shape: box(4.4, 7, 9.8, 9.4), pal: green }, { shape: box(9.4, 7.2, 15.8, 8.7), pal: dark }, { shape: box(4, 3.6, 10, 5.8), pal: steel }, { shape: any(box(6.4, 5.6, 7.6, 7.2), box(6.2, 9, 8, 12.2)), pal: dark }]),
+    rifle: render([{ shape: poly([[0.4, 6.4], [4.4, 6], [4.4, 8.6], [0.4, 10.6]]), pal: PLANK }, { shape: box(4, 5.2, 9, 8.6), pal: steel }, { shape: poly([[7, 8.4], [9.4, 8.4], [10.8, 13.4], [8.4, 13.8]]), pal: dark }, { shape: poly([[4.2, 8.4], [6.2, 8.4], [5.4, 12.4], [3.6, 12.4]]), pal: dark }, { shape: box(8.8, 5.6, 12.2, 8), pal: PLANK }, { shape: box(12, 6, 15.8, 7.4), pal: dark }]),
+    heavy_gun: render([{ shape: box(2.4, 4.2, 9, 9), pal: tan }, { shape: box(3.6, 8.8, 8, 13.6), pal: green }, { shape: box(8.8, 5, 13.8, 7.8), pal: steel }, { shape: box(13.6, 5.6, 15.8, 7.2), pal: dark }, { shape: any(box(0.4, 5, 2.6, 8), seg(11.5, 8, 10.5, 13, 0.5), seg(12, 8, 13, 13, 0.5)), pal: dark }]),
+    void_ray: render([{ shape: poly([[3.6, 8], [6.8, 8], [6, 14], [2.8, 14]]), pal: violet }, { shape: box(2, 4, 10, 8.6), pal: violet }, { shape: box(9.8, 5, 14, 7.6), pal: glow }, { shape: any(box(13.4, 4, 15.2, 8.6), box(10.8, 4.2, 11.8, 8.4)), pal: violet }, { shape: seg(3.6, 6.3, 8.4, 6.3, 0.6), pal: glow }]),
+    flamethrower: render([{ shape: box(0.6, 6.6, 6.4, 11.6), pal: red }, { shape: box(2.6, 3.6, 9.2, 7.2), pal: red }, { shape: any(box(3.4, 11, 5, 14), box(7.4, 7, 8.8, 11)), pal: dark }, { shape: box(9, 4.4, 13, 6.4), pal: steel }, { shape: poly([[12.6, 5.4], [15.9, 1.6], [14.8, 5], [15.9, 8.6]]), pal: flame }]),
+    mining_laser: render([{ shape: poly([[2.8, 8.6], [6, 8.6], [5.2, 14], [2, 14]]), pal: dark }, { shape: box(1.4, 3.4, 9, 9), pal: orange }, { shape: box(3, 2.2, 7.6, 3.8), pal: dark }, { shape: box(8.8, 4.4, 12.4, 8), pal: steel }, { shape: seg(12.6, 6.2, 15.6, 6.2, 0.7), pal: flame }]),
+    gold_minigun: render([{ shape: box(1.4, 3.6, 7.4, 9.6), pal: gold }, { shape: box(2.4, 9.2, 6.6, 14), pal: green }, { shape: any(box(7.2, 3.8, 15, 5.2), box(7.2, 5.9, 15, 7.3), box(7.2, 8, 15, 9.4)), pal: gold }, { shape: any(box(9.6, 3.4, 10.8, 9.8), box(14.2, 3.4, 15.6, 9.8)), pal: dark }]),
+    antimatter: render([{ shape: poly([[0.4, 7.2], [5.6, 6.4], [5.6, 9.6], [0.4, 11.8]]), pal: white }, { shape: box(4.4, 5.8, 10.4, 9.4), pal: white }, { shape: box(10, 5.6, 15.8, 6.8), pal: dark }, { shape: box(10, 7.8, 15.8, 9), pal: dark }, { shape: seg(5.4, 7.4, 15.2, 7.3, 0.5), pal: cyan }, { shape: box(4.2, 2.8, 9.8, 4.8), pal: dark }, { shape: box(6.4, 9.2, 8, 12.4), pal: cyan }])
+  }
+}
+
 const drawIcons = (): Record<string, LazyIcon> => {
   const copper = MATERIAL.copper
   const ruby = MATERIAL.ruby
@@ -324,6 +360,39 @@ const drawIcons = (): Record<string, LazyIcon> => {
       { shape: seg(8, 3, 8, 13, 0.35), pal: HANDLE },
       { shape: circle(8, 7, 1.5), pal: MATERIAL.iron }
     ]),
+    // the guns (content/data/guns.ts), muzzle to the right
+    ...gunIcons(),
+    // three rounds side by side
+    ammo: render([
+      { shape: any(seg(4, 8, 4, 13, 1.3), seg(8, 8, 8, 13, 1.3), seg(12, 8, 12, 13, 1.3)), pal: GOLD },
+      { shape: any(seg(4, 4.5, 4, 6, 1), seg(8, 4.5, 8, 6, 1), seg(12, 4.5, 12, 6, 1)), pal: MATERIAL.copper }
+    ]),
+    medkit: render([
+      { shape: any(seg(6, 3, 10, 3, 0.7), seg(6, 3, 6, 5, 0.6), seg(10, 3, 10, 5, 0.6)), pal: POWDER },
+      { shape: poly([[1.5, 4.5], [14.5, 4.5], [14.5, 14], [1.5, 14]]), pal: { o: '#4a3a3a', d: '#d0c8c8', m: '#f0eaea', l: '#ffffff' } },
+      { shape: any(seg(8, 6.5, 8, 12, 0.9), seg(5.3, 9.3, 10.7, 9.3, 0.9)), pal: { o: '#5a0808', d: '#c01c1c', m: '#e83030', l: '#ff6a5a' } }
+    ]),
+    // the horror's gear (content/data/gear.ts): a turret on its legs, a burning flare, the build kits
+    turret: render([
+      { shape: any(seg(8, 10, 3.5, 14.4, 0.7), seg(8, 10, 12.5, 14.4, 0.7), seg(8, 9, 8, 14, 0.8)), pal: POWDER },
+      { shape: poly([[3, 3.5], [10, 3.5], [10, 9.5], [3, 9.5]]), pal: MATERIAL.iron },
+      { shape: any(seg(10, 5.2, 15, 5.2, 0.6), seg(10, 7.8, 15, 7.8, 0.6)), pal: POWDER },
+      { shape: circle(6.5, 6.4, 1.1), pal: { o: '#4a0404', d: '#c01c1c', m: '#ff4438', l: '#ff9a8a' } }
+    ]),
+    flare: render([
+      { shape: seg(4, 13.5, 9, 7, 1.3), pal: { o: '#4a0808', d: '#a81818', m: '#d83028', l: '#ff6a5a' } },
+      { shape: any(circle(11, 4.6, 2.3), seg(11, 4.6, 14.6, 1.4, 0.5), seg(11, 4.6, 14.8, 5.6, 0.45), seg(11, 4.6, 9.6, 1.2, 0.45)), pal: { o: '#a04808', d: '#ff9a2a', m: '#ffd23f', l: '#fffbe0' } }
+    ]),
+    kit_floor: render([{ shape: poly([[8, 4], [15, 8], [8, 12], [1, 8]]), pal: PLANK }, { shape: any(seg(4.6, 6, 11.5, 10, 0.3), seg(11.4, 6, 4.5, 10, 0.3)), pal: HANDLE }]),
+    kit_bridge: render([{ shape: poly([[0.8, 11], [11, 1.5], [15, 5], [5, 14.6]]), pal: PLANK }, { shape: any(seg(3.4, 8.8, 7.2, 12.4, 0.35), seg(6, 6.4, 9.8, 10, 0.35), seg(8.6, 4, 12.4, 7.6, 0.35)), pal: HANDLE }]),
+    kit_fence: render([{ shape: any(seg(1.5, 6, 14.5, 6, 0.7), seg(1.5, 10.5, 14.5, 10.5, 0.7)), pal: HANDLE }, { shape: any(seg(3, 3, 3, 14, 1.1), seg(8, 3, 8, 14, 1.1), seg(13, 3, 13, 14, 1.1)), pal: PLANK }]),
+    kit_shelter: render([{ shape: poly([[2.8, 7], [13.2, 7], [13.2, 14.5], [2.8, 14.5]]), pal: PLANK }, { shape: poly([[8, 1.4], [15.2, 7.8], [0.8, 7.8]]), pal: { o: '#2b0f08', d: '#8a2f1c', m: '#b5442a', l: '#dd7350' } }, { shape: poly([[6.4, 9.6], [9.6, 9.6], [9.6, 14.5], [6.4, 14.5]]), pal: HANDLE }]),
+    kit_tower: render([{ shape: poly([[4.4, 5.5], [11.6, 5.5], [11.6, 14.6], [4.4, 14.6]]), pal: FLINT }, { shape: any(poly([[2.6, 3.4], [13.4, 3.4], [13.4, 6], [2.6, 6]]), poly([[2.6, 1.6], [4.8, 1.6], [4.8, 3.6], [2.6, 3.6]]), poly([[6.9, 1.6], [9.1, 1.6], [9.1, 3.6], [6.9, 3.6]]), poly([[11.2, 1.6], [13.4, 1.6], [13.4, 3.6], [11.2, 3.6]])), pal: PLANK }, { shape: seg(8, 9, 8, 14, 0.9), pal: HANDLE }]),
+    lucky_survival: luckyIcon('#1c3a0c', '#4f8f2a', '#7ed957', '#c2f5a0'),
+    lucky_armor: luckyIcon('#0c2444', '#2f6cb4', '#5aa9ff', '#b8dcff'),
+    lucky_gun: luckyIcon('#4a2404', '#c06a14', '#ff9f43', '#ffd9a6'),
+    lucky_void: luckyIcon('#240a44', '#6c36b8', '#b06bff', '#e2c6ff'),
+    lucky_secret: luckyIcon('#4a0414', '#b01c3c', '#ff4d6d', '#ffb8c6'),
     bowl: bowl(),
     sugar: render([
       { shape: poly([[1.5, 13.5], [4, 9.5], [7, 7.5], [10, 8.5], [12.5, 10.5], [14.5, 13.5]]), pal: SUGAR },

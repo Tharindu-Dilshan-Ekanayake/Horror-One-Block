@@ -30,6 +30,7 @@ import { precipAt } from './weather.ts'
 import { findPath } from './pathfind.ts'
 import { effectLevel, tickSeconds, type Effects } from './effects.ts'
 import { COLORS, DYE_MIXES, type Color } from './content/data/building.ts'
+import type { Haunt, Horror } from './horror.ts'
 
 /** what the simulation needs from the world (VoxelWorld provides it); seed: biomes for spawning */
 export type SimWorld = {
@@ -42,6 +43,13 @@ export type SimWorld = {
   /** world generation version (2: the finer biomes; 3: villages); missing = 1 */
   genVersion?: number
 }
+
+/** a monster's pose in its network `v` (mobVariant; the horror: horror.ts): it climbs over an edge, holds somebody, is awake (a mimic) */
+export const POSE_CLIMB = 32
+export const POSE_HOLD = 64
+export const POSE_AWAKE = 128
+/** how long a monster takes to climb over an edge (s): its hands first (client/src/mobs/arms.ts) */
+export const CLIMB_TIME = 2.6
 
 export const MobType = {
   zombie: 0,
@@ -85,7 +93,13 @@ export const MobType = {
   horse: 33,
   cat: 34,
   // a boat (boats.ts)
-  boat: 35
+  boat: 35,
+  // the One Block horror's own (horror.ts)
+  crawler: 36,
+  watcher: 37,
+  shroud: 38,
+  mimic: 39,
+  double: 40
 } as const
 /** bosses: never despawn; their health shows in a bar */
 const BOSSES = new Set<number>([31, 32])
@@ -288,6 +302,9 @@ export type Mob = {
   /** a horse: saddled (a tamed one can be ridden), and who rides it (a player id) */
   saddle?: boolean
   rider?: string
+  /** the One Block horror: climbing over an edge, holding somebody... (horror.ts), and how it shows (its `v` bits) */
+  haunt?: Haunt
+  pose?: number
 }
 
 /** what a single item carries besides its id and count (wear, enchantments, an anvil name) */
@@ -346,7 +363,7 @@ export const FLAG_CAPTAIN = 64
 export const FLAG_CURING = 128
 /** network state `v`: a townsperson's profession + 1 (low 4 bits) and level - 1 (above); 0 = none; a sheep's wool colour (low 4 bits), grazing (VARIANT_GRAZE) */
 export const mobVariant = (m: Mob) =>
-  m.town && m.town.prof >= 0 ? (m.town.prof + 1) | ((m.town.level - 1) << 4) : (m.color ?? 0) | ((m.graze && m.graze > 0) || (m.munch && m.munch > 0) ? VARIANT_GRAZE : 0) | (m.saddle ? VARIANT_SADDLE : 0)
+  m.town && m.town.prof >= 0 ? (m.town.prof + 1) | ((m.town.level - 1) << 4) : (m.color ?? 0) | ((m.graze && m.graze > 0) || (m.munch && m.munch > 0) ? VARIANT_GRAZE : 0) | (m.saddle ? VARIANT_SADDLE : 0) | (m.pose ?? 0)
 /** in an animal's `v`: its head is down, grazing or eating from a hand (a horse's coat, like a sheep's wool, is the low 4 bits) */
 export const VARIANT_GRAZE = 16
 /** in a horse's `v`: it wears a saddle */
@@ -533,6 +550,8 @@ export class MobSim {
   private foes = new Map<string, number>()
   /** a player each player last fought (player key -> that player's id, until when): their tamed wolves go for them */
   private playerFoes = new Map<string, { id: string; until: number }>()
+  /** the One Block horror's rules for its monsters (null in other worlds) */
+  horror: Horror | null = null
   /** may a tamed wolf bite this player now? (the session: not while their spawn guard lasts) */
   canBite: (playerId: string) => boolean = () => true
   /** One Block: cells nobody walks up onto (an island's block: it stays free to break); null: none */
@@ -574,18 +593,18 @@ export class MobSim {
    * No monster goes for them or spawns close for `seconds`, then until they walk off the spot (at most
    * SAFE_MOST; endSafe: they struck something themselves); the spot stays a haven.
    */
-  safeSpawn(playerId: string, x: number, z: number, seconds = SAFE_SECONDS) {
+  safeSpawn(playerId: string, x: number, z: number, seconds = SAFE_SECONDS, clear = SAFE_CLEAR, most = SAFE_MOST) {
     const soft = this.time + seconds
     const now = this.safe.get(playerId)
     if (now && now.soft === soft) now.spots.push(x, z)
-    else this.safe.set(playerId, { soft, until: this.time + Math.max(seconds, SAFE_MOST), spots: [x, z] })
+    else this.safe.set(playerId, { soft, until: this.time + Math.max(seconds, most), spots: [x, z] })
     let known = false
     for (const h of this.havens) if ((h.x - x) * (h.x - x) + (h.z - z) * (h.z - z) < 64) known = true
     if (!known) {
       this.havens.push({ x, z })
       if (this.havens.length > HAVENS_KEPT) this.havens.shift()
     }
-    const r2 = SAFE_CLEAR * SAFE_CLEAR
+    const r2 = clear * clear
     for (const [id, m] of this.mobs) {
       if (m.target === playerId) {
         m.target = null
@@ -763,6 +782,12 @@ export class MobSim {
     return hit
   }
 
+  /** a player's bullets (guns.ts): every shot counts, however soon after the last; their wolves join in */
+  shotHit(player: SimPlayer, mob: Mob, damage: number, dx: number, dz: number, knock: number) {
+    mob.hurtAt = -1e9
+    if (this.hurtMob(mob, damage, player.id, dx, dz, knock) && this.mobs.has(mob.id)) this.foes.set(player.key ?? player.id, mob.id)
+  }
+
   /**
    * Hurt a mob from a direction (knocked `knock` blocks away). Within half a second of a hit only a
    * harder one counts, and only by the difference (Java). Wolves call their pack; spiders get angry.
@@ -783,10 +808,15 @@ export class MobSim {
     }
     const len = Math.hypot(dirX, dirZ) || 1
     const def = MOB_DEFS[mob.type]
+    if (mob.haunt || mob.type === MobType.mimic) {
+      if (this.horror?.hit(mob, by, knock)) return true
+      // (one with somebody in its grip stands its ground)
+      if (mob.haunt?.hold) knock = 0
+    }
     if (knock > 0 && def.ai !== 'cart' && def.ai !== 'boat' && !BOSSES.has(mob.type)) {
       this.moveTo(mob, mob.x + (dirX / len) * knock, mob.z + (dirZ / len) * knock, true)
       // a hit lifts it off its feet a little (Java), not for flyers
-      if (def.ai !== 'flyer' && mob.y <= this.world.groundY(Math.floor(mob.x), Math.floor(mob.z), mob.y + 0.5) + 1.01) mob.vy = Math.max(mob.vy, 5.5)
+      if (def.ai !== 'flyer' && def.ai !== 'shroud' && mob.y <= this.world.groundY(Math.floor(mob.x), Math.floor(mob.z), mob.y + 0.5) + 1.01) mob.vy = Math.max(mob.vy, 5.5)
     }
     // a voidstalker hit blinks away (and comes back for whoever hit it)
     if (mob.type === MobType.voidstalker && mob.health - amount > 0 && this.random() < 0.7) this.blink(mob)
@@ -1386,7 +1416,7 @@ export class MobSim {
   /** the living players monsters may go for (not those in creative): filled each tick */
   private prey: SimPlayer[] = []
 
-  private nearest(mob: Mob, players: SimPlayer[], range: number) {
+  nearest(mob: Mob, players: SimPlayer[], range: number) {
     let best: SimPlayer | null = null
     let bestD = range * range
     for (const p of players) {
@@ -1424,7 +1454,7 @@ export class MobSim {
    * again now and then or when they have moved away from where it led. No search left this tick: straight
    * on for now.
    */
-  private chase(mob: Mob, target: SimPlayer, speed = 1) {
+  chase(mob: Mob, target: SimPlayer, speed = 1) {
     this.chaseTo(mob, target.x, target.y - EYE_HEIGHT, target.z, speed)
   }
 
@@ -1488,7 +1518,7 @@ export class MobSim {
     return Math.abs(y - Math.floor(ty + 0.01)) <= 1
   }
 
-  private toward(mob: Mob, x: number, z: number, speed = 1) {
+  toward(mob: Mob, x: number, z: number, speed = 1) {
     const dx = x - mob.x
     const dz = z - mob.z
     const d = Math.hypot(dx, dz) || 1
@@ -1585,7 +1615,14 @@ export class MobSim {
       this.wyrmTick(mob, def, dt, this.prey)
       return
     }
-    if (ai === 'passive') this.passive(mob, def, dt, players)
+    const haunted = this.horror && def.hostile ? this.horror.step(mob, def, dt, this.prey, players) : 0
+    if (haunted === 2) {
+      if (mob.y < -20) this.mobs.delete(mob.id)
+      return
+    }
+    if (haunted === 1) {
+      // (its move is set: walking and falling go on below)
+    } else if (ai === 'passive') this.passive(mob, def, dt, players)
     else if (ai === 'wolf') this.wolf(mob, def, dt, players)
     else if (ai === 'cat') this.cat(mob, def, dt, players)
     else if (ai === 'townsfolk') this.townsfolk(mob, dt, players)
@@ -1792,7 +1829,16 @@ export class MobSim {
   /** a monster's hit on a player (that player's wolves will go for it) */
   private bite(mob: Mob, def: MobDef, target: SimPlayer) {
     mob.attackCd = 1
+    // the horror's monsters may take hold of somebody instead
+    if (this.horror?.bite(mob, target)) return
     this.events.onHurt(target.id, this.harm(mob, def.attack), mob.x, mob.z, 'melee', mob.id)
+    this.foes.set(target.key ?? target.id, mob.id)
+  }
+
+  /** a plain blow (horror.ts: its own monsters) */
+  strike(mob: Mob, target: SimPlayer) {
+    mob.attackCd = 1
+    this.events.onHurt(target.id, this.harm(mob, MOB_DEFS[mob.type].attack), mob.x, mob.z, 'melee', mob.id)
     this.foes.set(target.key ?? target.id, mob.id)
   }
 
@@ -2217,9 +2263,9 @@ export class MobSim {
   }
 
   /** line of sight from the mob's head to the player's eye (archers) */
-  private canSee(mob: Mob, p: SimPlayer) {
+  canSee(mob: Mob, p: SimPlayer, eyes = 1.6) {
     const sx = mob.x
-    const sy = mob.y + 1.6
+    const sy = mob.y + eyes
     const sz = mob.z
     const dx = p.x - sx
     const dy = p.y - sy
@@ -2291,7 +2337,7 @@ export class MobSim {
   }
 
   /** a fence, a wall or a closed gate: too high to step onto */
-  private tall(id: number) {
+  tall(id: number) {
     const k = SHAPE_KIND[id]
     return k === KIND_CODE.fence || k === KIND_CODE.wall || (k === KIND_CODE.gate && !SHAPE_OPEN[id])
   }
@@ -2337,6 +2383,7 @@ export class MobSim {
       this.events.onWyrmDead?.(mob.x, mob.y, mob.z)
     }
     if (mob.rider) this.events.onRide?.(mob.rider, null)
+    if (mob.haunt?.hold) this.horror?.release(mob, 'free')
     if (mob.cart) {
       if (mob.cart.rider) this.events.onRide?.(mob.cart.rider, null)
       if (mob.cart.key) this.events.onCartGone?.(mob.cart.key, mob.x, mob.y, mob.z)
@@ -2434,7 +2481,7 @@ export class MobSim {
   }
 
   /** would a flyer at (x, y, z) be inside rock? (its middle column, feet to head) */
-  private flyBlocked(mob: Mob, x: number, y: number, z: number) {
+  flyBlocked(mob: Mob, x: number, y: number, z: number) {
     const h = MOB_DEFS[mob.type].height
     for (let k = 0; k <= Math.ceil(h); k++) if (this.world.isSolid(Math.floor(x), Math.floor(y + Math.min(k, h - 0.1)), Math.floor(z))) return true
     return y < 1

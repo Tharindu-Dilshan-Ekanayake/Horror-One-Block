@@ -201,8 +201,8 @@ export type ItemData = {
   durability?: number
   /** armour: the slot, armour points and toughness */
   armor?: { slot: ArmorSlot; points: number; toughness: number }
-  /** what holding right-click does: draw a bow, raise a shield, drink (potions, milk), throw (splash potions) */
-  use?: 'bow' | 'shield' | 'drink' | 'throw'
+  /** what it does in the hand: draw a bow, raise a shield, drink (potions, milk), throw (splash potions), fire (guns), open (lucky blocks) */
+  use?: 'bow' | 'shield' | 'drink' | 'throw' | 'gun' | 'open'
   /** effects it gives when drunk, thrown or eaten (chance: maybe) */
   effects?: ItemEffect[]
   /** never seen by players (brewing state kept inside an alembic) */
@@ -366,7 +366,7 @@ export type MobData = {
   shear?: { item: string; min: number; max: number; regrow: number }
 }
 
-export type MobAI = 'melee' | 'archer' | 'boomer' | 'spider' | 'gloop' | 'passive' | 'wolf' | 'cat' | 'flyer' | 'townsfolk' | 'hexer' | 'hag' | 'cart' | 'boat' | 'wyrm'
+export type MobAI = 'melee' | 'archer' | 'boomer' | 'spider' | 'gloop' | 'passive' | 'wolf' | 'cat' | 'flyer' | 'townsfolk' | 'hexer' | 'hag' | 'cart' | 'boat' | 'wyrm' | 'watcher' | 'shroud' | 'mimic' | 'double'
 export type BiomeName =
   | 'ocean'
   | 'beach'

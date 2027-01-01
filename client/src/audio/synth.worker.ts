@@ -5,14 +5,16 @@
  * stalled play when the game started before they were all done.
  */
 import { makeEffect, type EffectName } from './effects'
+import { makeHaunt, type HauntName } from './haunts'
 import { makeBreak, makeHit, makeStep, type StepKind } from './sfx'
 
-/** a block placed or dug at (hit), breaking, a footstep: per kind of material; an effect */
+/** a block placed or dug at (hit), breaking, a footstep: per kind of material; an effect; a horror world's own */
 export type SynthJob = { id: number } & (
   | { kind: 'hit'; material: StepKind; variant: number }
   | { kind: 'break'; material: StepKind; variant: number }
   | { kind: 'step'; material: StepKind; variant: number }
   | { kind: 'effect'; name: EffectName }
+  | { kind: 'haunt'; name: HauntName }
 )
 export type SynthRequest = { sampleRate: number; jobs: SynthJob[] }
 /** rate: the samples' own (block sounds are made at a lower one than the context's) */
@@ -38,7 +40,9 @@ self.onmessage = (e: MessageEvent<SynthRequest>) => {
           ? makeBreak(ctx, job.material, job.variant)
           : job.kind === 'step'
             ? makeStep(ctx, job.material, job.variant)
-            : makeEffect(ctx, job.name)
+            : job.kind === 'haunt'
+              ? makeHaunt(ctx, job.name)
+              : makeEffect(ctx, job.name)
     const samples = buf.getChannelData(0)
     ;(self as unknown as Worker).postMessage({ id: job.id, samples, rate: buf.sampleRate } satisfies SynthResult, [samples.buffer])
   }

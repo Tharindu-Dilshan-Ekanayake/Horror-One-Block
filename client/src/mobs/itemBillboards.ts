@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { getItem } from '../items'
 import { uploadFirst } from '../utils'
 import { quality } from '../bloxity/quality'
 
@@ -109,7 +110,7 @@ export default class ItemBillboards {
   private limit = LIMITS.HIGH
 
   /** the atlas cell of an item's picture (loads it the first time) */
-  private cell(id: string, icon: string) {
+  private cell(id: string) {
     const known = this.cellOf.get(id)
     if (known !== undefined) return known
     if (this.nextCell >= CELLS) return -1
@@ -121,7 +122,7 @@ export default class ItemBillboards {
       this.atlas.needsUpdate = true
       this.cellOf.set(id, c)
     }
-    img.src = icon
+    img.src = getItem(id)?.icon ?? ''
     return -1
   }
 
@@ -138,9 +139,9 @@ export default class ItemBillboards {
   }
 
   /** an item on the ground at (x, y, z) (y: its bobbing height already in) */
-  addItem(id: string, icon: string, x: number, y: number, z: number, size: number) {
+  addItem(id: string, x: number, y: number, z: number, size: number) {
     if (this.nItems >= this.limit.n || this.far(x, y, z)) return
-    const c = this.cell(id, icon)
+    const c = this.cell(id)
     if (c < 0) return
     const i = this.nItems++
     dummy.position.set(x, y, z)
