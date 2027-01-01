@@ -2035,6 +2035,33 @@ Object.assign(P, {
       const swirl = Math.sin(Math.hypot(x - 7.5, y - 7.5) * 1.3 - Math.atan2(y - 7.5, x - 7.5) * 2)
       return mix([30, 10, 60], [190, 140, 255], swirl * 0.5 + 0.5)
     }),
+  // the turret's foot (a dark plate, a lighter rim); the airdrop's crate: planks in an iron-bound frame, a yellow band
+  turret_base: (t: Tile) => t.each((x, y) => (x <= 2 || y <= 2 || x >= 13 || y >= 13 ? shade([110, 118, 130], 0.85 + hash(x, y, 1520) * 0.2) : shade([62, 67, 76], 0.85 + hash(x, y, 1521) * 0.25))),
+  crate_side: (t: Tile) =>
+    t.each((x, y) => {
+      if (x <= 1 || y <= 1 || x >= 14 || y >= 14) return shade([92, 58, 28], 0.85 + hash(x, y, 1522) * 0.25)
+      if (y >= 6 && y <= 9) return (x >> 1) % 3 === 0 ? [40, 34, 20] : shade([250, 200, 50], 0.92 + hash(x, y, 1523) * 0.1)
+      return shade([164, 114, 60], (x % 4 === 1 ? 0.72 : 0.92) + hash(x, y, 1524) * 0.14)
+    }),
+  crate_top: (t: Tile) =>
+    t.each((x, y) => {
+      if (x <= 1 || y <= 1 || x >= 14 || y >= 14) return shade([92, 58, 28], 0.85 + hash(x, y, 1525) * 0.25)
+      // a cross: help from above
+      if ((x >= 6 && x <= 9 && y >= 3 && y <= 12) || (y >= 6 && y <= 9 && x >= 3 && x <= 12)) return shade([250, 200, 50], 0.92 + hash(x, y, 1526) * 0.1)
+      return shade([164, 114, 60], (x % 4 === 1 ? 0.72 : 0.92) + hash(x, y, 1527) * 0.14)
+    }),
+  // a yellow block with a white question mark, darker at its rim, a rivet in each corner
+  lucky_block: (t: Tile) =>
+    t.each((x, y) => {
+      const mark = [
+        [5, 3], [6, 2], [7, 2], [8, 2], [9, 2], [10, 3], [5, 4], [6, 3], [9, 3], [10, 4], [10, 5], [9, 5], [9, 6], [8, 6], [8, 7], [7, 7], [7, 8], [8, 8], [7, 9], [8, 9], [7, 11], [8, 11], [7, 12], [8, 12], [9, 4], [6, 4]
+      ]
+      if (mark.some(([a, b]) => a === x && b === y)) return [255, 255, 240]
+      if (mark.some(([a, b]) => a + 1 === x && b + 1 === y)) return [178, 108, 8]
+      if (x === 0 || y === 0 || x === 15 || y === 15) return shade([196, 126, 14], y === 0 || x === 0 ? 1.15 : 0.8)
+      if ((x === 2 || x === 13) && (y === 2 || y === 13)) return [140, 84, 6]
+      return shade([250, 190, 40], 0.93 + hash(x, y, 1510) * 0.1 + (x + y < 12 ? 0.05 : 0))
+    }),
   wyrm_egg: (t: Tile) => t.each((x, y) => (hash(x, y, 1506) > 0.85 ? [150, 60, 200] : shade([28, 20, 36], 0.8 + hash(x >> 1, y >> 1, 1507) * 0.4))),
   star_beacon: (t: Tile) => t.each((x, y) => (x === 0 || y === 0 || x === 15 || y === 15 ? [200, 230, 240] : x >= 4 && x <= 11 && y >= 4 && y <= 11 ? (Math.hypot(x - 7.5, y - 7.5) < 2.5 ? [250, 255, 255] : [130, 220, 230]) : [210, 236, 244])),
   star_beacon_top: (t: Tile) => t.each((x, y) => (x === 0 || y === 0 || x === 15 || y === 15 ? [200, 230, 240] : Math.hypot(x - 7.5, y - 7.5) < 3 ? [90, 110, 120] : [210, 236, 244])),

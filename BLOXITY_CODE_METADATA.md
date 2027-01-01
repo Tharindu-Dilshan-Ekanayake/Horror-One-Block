@@ -1,7 +1,7 @@
 ---
-gameSlug: build-your-pixel-island
-displayName: Build Your Pixel Island
-hostingId: build-your-pixel-island
+gameSlug: horror-one-block
+displayName: Horror One Block
+hostingId: horror-one-block
 canDie: false
 hasScore: false
 gameplayAds: false
@@ -84,7 +84,7 @@ the design changes.
 | Every screen: touch controls, screen fitting, held item shapes, other players' avatars and name tags | detection `client/src/utils/index.ts` (`isMobile`, `?touch=`, touch laptops switch on tap / click / movement key: `setTouchMode`, `onTouchMode`; Options > Controls > Touch Controls `touchPreference` / `setTouchPreference`); touch controls `client/src/ui/joystick/` (thumbstick -> `control.stick`, buttons, Break (hammer icon) / Use `touchActions`, look / tap / hold fingers), aim assist `assistTarget` in `client/src/world/index.ts`, entity reach past plants `entityReach` in `client/src/control/index.ts`; bottom HUD (pixel hearts, segmented XP bar, joined hotbar) `client/src/ui/hud/index.ts` + `client/src/style.css`; fitting `client/src/ui/layout.ts` (`--k`, `--tc`, `--fit`; with a mouse the bar also leaves room for the bag box), hotbar `client/src/ui/hotbar/index.ts` (mouse and keys: each slot's bound key 1-9 in its corner and a bag box with the inventory key E beside the bar, `onBag`; hidden on touch, `body.mobile`); held items `client/src/hand/index.ts` (`shapeGeometry`, upright sprites); players `client/src/network/remotePlayers.ts` + `nameTags.ts` (one draw call), shared skeleton `client/src/bloxity/avatar.ts` (`shareSkeleton`), adaptive phone avatars `client/src/bloxity/quality.ts` (`dressedNow`) |
 | Options screen (FOV, video, music & sounds, controls, key binds, accessibility, online, chat, language) | screen `client/src/ui/options/index.ts` (`OptionsScreen`, pages, button-shaped sliders, key bind capture), key binds `client/src/keybinds.ts` (`keybinds`, `actionsOfEvent`, `mc-keys`; used by `Control.setMovementHandler` / `press` / `release`, `ui/hotbar`, `ui/index.ts`), default graphics `DEFAULT_GRAPHICS` (Low), store `client/src/ui/options/store.ts` (`options`, `mc-options`), applied in `client/src/ui/index.ts` (`applyOptions`, `applyDistance`: the whole layout in Build Ground, `LAYOUT_VIEW_CHUNKS`; Boxity sync) and `client/src/main.ts` (`applyWorldOptions`: clouds, hand bobbing, name tags, chat bubbles, particles); hooks `Audio.setEffectsVolume`, `PointerLock.invertY`, `Control.setFov`, `NameTags.hidden`, `Sky.cloudsOn`, `setGuiScale` in `ui/layout.ts`, `boxity.showCustomizer` |
 | Low-end PCs: GPU-based quality, adaptive resolution, graphics setting, greedy meshing, instanced items, dev perf overlay | `client/src/bloxity/quality.ts` (`gpuTier`, `detect`, `reportFps`, `scale`, `choose`), `client/src/core/index.ts` (pixel ratio x scale), graphics setting in Options > Video Settings (`client/src/ui/options/`), far meshes (LOD) `lodChunks` in `quality.ts` + `far` in `voxel/mesher.ts` / `wantsFar` in `voxel/worker.ts`, short grass on HIGH only (`grass`, `setHideGrass`), 3D flowers on MEDIUM / HIGH near the player only (`flowers3d` in `quality.ts`, `setFlowers3d` in `voxel/index.ts`, `FLOWER_NEAR` / `wants3d` in `voxel/worker.ts`, `FLOWER_MODELS` / `emitFlower` in `voxel/mesher.ts`; 3D mushrooms `emitMushroom`), still water merged (`emitGreedy`), greedy meshing `client/src/voxel/mesher.ts` (`emitGreedy`, `rep`), solid / cutout split (`cutoutTiles` in `voxel/atlas.ts`, `Builder.split` + `cutIndex` in `voxel/mesher.ts`, `buildMeshes` + `cutoutMaterial`), plants by distance (`uPlantFar`, `plantDistance`), region patching in place (`patchRegion`, chunk slots with room to grow `merge(..., slack)` / `grow`, `sectionIndex`, `REGION_GAP_MS` in `voxel/index.ts`; shape fingerprint `shapeOf` in `voxel/mesher.ts`; one remesh per burst `REMESH_GAP_MS` in `voxel/worker.ts`), cave culling `client/src/voxel/sections.ts` (`sectionVisibility` in the worker, `SectionCuller`; `VoxelTerrain.cull`, section-sorted index `bands`) + `voxel/material.ts` + `voxel/index.ts` + `voxel/worker.ts`, items `client/src/mobs/itemBillboards.ts`, overlay `client/src/ui/fps/index.ts` |
-| Name and boot screen: "Build Your Pixel Island" (hosting id `build-your-pixel-island`); a fort of blocks that builds up as the game loads, also on the entering screen | inline boot screen and the `.fort` rules in `client/index.html`, steps / fade `client/src/boot.ts` (`--p`, called from `client/src/main.ts`), entering screen `client/src/ui/enterScreen.ts` + `.enter-screen` in `client/src/style.css` |
+| Name and boot screen: "Build Your Pixel Island" (hosting id `horror-one-block`); a fort of blocks that builds up as the game loads, also on the entering screen | inline boot screen and the `.fort` rules in `client/index.html`, steps / fade `client/src/boot.ts` (`--p`, called from `client/src/main.ts`), entering screen `client/src/ui/enterScreen.ts` + `.enter-screen` in `client/src/style.css` |
 | The way into a room (no title page): a public room as the game opens, a friend's link, why the player was sent back | `client/src/ui/index.ts` (`playPublic`, `enter`, `joinWorld`, `openLocalIsles`, `showAway`), `client/src/ui/rooms.ts` (links), `warmJoin` in `client/src/network/index.ts` |
 | Single player: the map's world in a worker, its room-like front, saving, the list | `client/src/solo/` (`worker.ts`, `room.ts`, `index.ts`), storage `client/src/saves/index.ts`, `Network.joinSolo` in `client/src/network/index.ts` |
 | Modern blocks (metal panels, LED lights, marble, furniture, city things) | data `server/src/sim/content/data/modern.ts`, textures in `client/src/voxel/textures.ts`, the first tab in `client/src/ui/creative/index.ts` |
@@ -119,11 +119,11 @@ the design changes.
 
 ## Developer to-do
 
-The game id `build-your-pixel-island` stands in `GAME_ID` in `.github/workflows/deploy.yml`,
+The game id `horror-one-block` stands in `GAME_ID` in `.github/workflows/deploy.yml`,
 `client/src/bloxity/index.ts`, `client/index.html` (preconnect), `server/src/bloxity/env.ts` and
 `server/Dockerfile`: the same in all of them.
 
-The display name is Build Your Pixel Island (`GAME_SLUG` and `HOSTING_ID` in
+The display name is Horror One Block (`GAME_SLUG` and `HOSTING_ID` in
 `client/src/bloxity/index.ts`; the server takes `BLOXITY_GAME_ID`, which Legion
 injects, unless `BLOXITY_GAME_SLUG` is set). Legion also injects `MONGODB_URI`,
 so hosted worlds and players live in the shared database.
@@ -134,8 +134,8 @@ so hosted worlds and players live in the shared database.
 2. Push to `dev` (dev channel) or `main` (prod channel): it deploys to prod, and
    to staging once `LEGION_DEPLOY_TOKEN_STAGE` exists (a manual run deploys to
    one platform, staging by default).
-3. After the first run, make the GHCR package `build-your-pixel-island-server` public once
-   (GitHub > Packages > build-your-pixel-island-server > Package settings > Change visibility),
+3. After the first run, make the GHCR package `horror-one-block-server` public once
+   (GitHub > Packages > horror-one-block-server > Package settings > Change visibility),
    so Legion can pull it.
 4. Check that Legion injects `MATCHMAKER_REPORT_URL` (with
    `BLOXITY_REPORT_TOKEN` and `BLOXITY_GAME_ID`) into the server: without it

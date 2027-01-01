@@ -90,15 +90,43 @@ export type EffectName =
   | 'whoop'
   | 'bonk'
   | 'bloop'
+  // the One Block horror: claws over an edge, the Shroud, the Watcher seen, a mimic's jaws, taken, free, thrown, knocked
+  // off, a crawler's breath, the Watcher's whisper, a heartbeat, night falls, the sun is up
+  | 'claw'
+  | 'screech'
+  | 'stare'
+  | 'mimic'
+  | 'grab'
+  | 'free'
+  | 'fling'
+  | 'knocked'
+  | 'gasp'
+  | 'whisper'
+  | 'thump'
+  | 'nightfall'
+  | 'dawn'
+  // guns and lucky blocks
+  | 'gun_pistol'
+  | 'gun_light'
+  | 'gun_shotgun'
+  | 'gun_rifle'
+  | 'gun_sniper'
+  | 'gun_ray'
+  | 'gun_flame'
+  | 'gun_empty'
+  | 'gun_reload'
+  | 'gun_ready'
+  | 'roll'
+  | 'lucky'
 
-const rng = (seed: number) => () => {
+export const rng = (seed: number) => () => {
   seed = (seed * 1664525 + 1013904223) >>> 0
   return seed / 4294967296
 }
 const TWO_PI = Math.PI * 2
 
 /** fill `seconds` of audio sample by sample from f(t, rand); normalised to `level` */
-const make = (ctx: BaseAudioContext, seconds: number, level: number, seed: number, f: (t: number, r: () => number) => number) => {
+export const make = (ctx: BaseAudioContext, seconds: number, level: number, seed: number, f: (t: number, r: () => number) => number) => {
   const sr = ctx.sampleRate
   const n = Math.floor(seconds * sr)
   const buf = ctx.createBuffer(1, n, sr)
@@ -115,6 +143,20 @@ const make = (ctx: BaseAudioContext, seconds: number, level: number, seed: numbe
   const fade = Math.floor(0.008 * sr)
   for (let i = 0; i < n; i++) d[i] *= g * Math.min(1, (n - i) / fade)
   return buf
+}
+
+/** a shot: seconds, seed, how fast the crack dies, the thump's pitch and weight, how fast the tail dies */
+const shotOf = (ctx: BaseAudioContext, seconds: number, seed: number, crack: number, thump: number, weight: number, tail: number) => {
+  let lp = 0
+  let low = 0
+  let p = 0
+  return make(ctx, seconds, 0.8, seed, (t, r) => {
+    const n = r() * 2 - 1
+    lp += 0.5 * (n - lp)
+    low += 0.09 * (n - low)
+    p += (TWO_PI * (thump * 0.45 + thump * Math.exp(-t * 28))) / ctx.sampleRate
+    return Math.tanh((lp * 2.4 * Math.exp(-t * crack) + Math.sin(p) * weight * 1.4 * Math.exp(-t * (crack * 0.6 + 6))) * 1.8) + low * 2.2 * Math.min(1, t / 0.02) * Math.exp(-t * tail)
+  })
 }
 
 const RECIPES: Record<EffectName, (ctx: BaseAudioContext) => AudioBuffer> = {
@@ -874,6 +916,192 @@ const RECIPES: Record<EffectName, (ctx: BaseAudioContext) => AudioBuffer> = {
       return Math.sin(phase) * Math.min(1, s / 0.004) * Math.exp(-s * 22)
     })
   },
+  // ---- the horror
+  // four nails dragged down stone
+  claw: ctx => {
+    let lp = 0
+    let hp = 0
+    return make(ctx, 0.75, 0.5, 971, (t, r) => {
+      let v = 0
+      for (let i = 0; i < 4; i++) {
+        const s = t - i * 0.045
+        if (s > 0) v += Math.sin(TWO_PI * (2300 - i * 190 - s * 900) * s + Math.sin(s * 210) * 2.2) * Math.exp(-s * 5)
+      }
+      const n = r() * 2 - 1
+      lp += 0.35 * (n - lp)
+      hp = lp - 0.6 * hp
+      return v * 0.28 + hp * Math.exp(-t * 6) * (0.5 + 0.5 * Math.sin(t * 160))
+    })
+  },
+  // a high tearing cry falling away
+  screech: ctx => {
+    let a = 0
+    let b = 0
+    return make(ctx, 1.25, 0.5, 972, (t, r) => {
+      const f = 1250 + 900 * Math.exp(-t * 3) + Math.sin(t * 74) * 170
+      a += (TWO_PI * f) / ctx.sampleRate
+      b += (TWO_PI * f * 1.47) / ctx.sampleRate
+      const env = Math.min(1, t / 0.05) * Math.exp(-t * 2.4)
+      return (Math.sin(a + Math.sin(b) * 2.4) + (r() * 2 - 1) * 0.35) * env
+    })
+  },
+  // two strings a half tone apart, swelling: you have been seen
+  stare: ctx => {
+    let lp = 0
+    return make(ctx, 2.2, 0.55, 973, (t, r) => {
+      const env = Math.min(1, t / 0.9) ** 2 * Math.min(1, (2.2 - t) / 0.35)
+      let v = 0
+      for (const f of [233, 247, 466.5, 494.2]) v += ((t * f) % 1) - 0.5
+      lp += 0.2 * (v - lp)
+      return (lp + (r() * 2 - 1) * 0.05) * env * (0.75 + 0.25 * Math.sin(t * 39))
+    })
+  },
+  // wood cracks open, a wet snarl
+  mimic: ctx => {
+    let lp = 0
+    return make(ctx, 0.95, 0.6, 974, (t, r) => {
+      const n = r() * 2 - 1
+      lp += 0.12 * (n - lp)
+      const crack = n * Math.exp(-t * 60) + (t > 0.09 ? n * Math.exp(-(t - 0.09) * 70) : 0)
+      const s = Math.max(0, t - 0.12)
+      const snarl = Math.sin(TWO_PI * 82 * s + Math.sin(s * 180) * 3.5) * Math.min(1, s / 0.05) * Math.exp(-s * 3.4)
+      return crack * 0.8 + snarl + lp * 3 * Math.exp(-s * 4) * (0.5 + 0.5 * Math.sin(s * 130))
+    })
+  },
+  // a hand closes: a blow of low drums and a rising shriek of strings
+  grab: ctx => {
+    let lp = 0
+    return make(ctx, 1.1, 0.7, 975, (t, r) => {
+      const boom = Math.sin(TWO_PI * (52 + 60 * Math.exp(-t * 26)) * t) * Math.exp(-t * 5)
+      let v = 0
+      for (const f of [622, 659, 932, 988]) v += ((t * f * (1 + t * 0.05)) % 1) - 0.5
+      lp += 0.4 * (v - lp)
+      return boom * 1.2 + lp * 0.45 * Math.min(1, t / 0.01) * Math.exp(-t * 3.6) + (r() * 2 - 1) * Math.exp(-t * 40) * 0.5
+    })
+  },
+  // cloth tears, a breath let out
+  free: ctx => {
+    let lp = 0
+    return make(ctx, 0.6, 0.45, 976, (t, r) => {
+      const n = r() * 2 - 1
+      lp += (0.1 + 0.4 * Math.exp(-t * 9)) * (n - lp)
+      return n * Math.exp(-t * 26) * 0.7 + lp * Math.min(1, Math.max(0, t - 0.1) / 0.06) * Math.exp(-t * 5)
+    })
+  },
+  // a long fall of air
+  fling: ctx => {
+    let lp = 0
+    return make(ctx, 0.9, 0.5, 977, (t, r) => {
+      lp += (0.32 * Math.exp(-t * 3.2) + 0.02) * (r() * 2 - 1 - lp)
+      return lp * Math.min(1, t / 0.07) * Math.exp(-t * 2.2) * 3
+    })
+  },
+  // a blow, and something that cries out as it drops
+  knocked: ctx => {
+    let p = 0
+    return make(ctx, 1, 0.5, 978, (t, r) => {
+      p += (TWO_PI * (520 * Math.exp(-t * 1.6) + Math.sin(t * 50) * 30)) / ctx.sampleRate
+      const cry = Math.sin(p + Math.sin(p * 0.5) * 1.6) * Math.min(1, t / 0.04) * Math.exp(-t * 3)
+      return Math.sin(TWO_PI * 90 * t) * Math.exp(-t * 26) + (r() * 2 - 1) * Math.exp(-t * 90) + cry * 0.5
+    })
+  },
+  // a wet breath drawn in, a click in the throat
+  gasp: ctx => {
+    let lp = 0
+    let hp = 0
+    return make(ctx, 0.95, 0.42, 979, (t, r) => {
+      const n = r() * 2 - 1
+      lp += (0.06 + 0.16 * Math.min(1, t / 0.6)) * (n - lp)
+      hp += 0.02 * (lp - hp)
+      const click = t > 0.62 && t < 0.85 ? Math.sin(TWO_PI * 210 * t) * (((t * 26) % 1) < 0.14 ? 1 : 0) : 0
+      return (lp - hp) * 2 * Math.min(1, t / 0.35) * (t < 0.6 ? 1 : Math.exp(-(t - 0.6) * 9)) + click * 0.5
+    })
+  },
+  // words that are not words
+  whisper: ctx => {
+    let a = 0
+    let b = 0
+    return make(ctx, 1.5, 0.35, 980, (t, r) => {
+      const n = r() * 2 - 1
+      const form = 0.25 + 0.2 * Math.sin(t * 17) * Math.sin(t * 5.3)
+      a += form * (n - a)
+      b += 0.08 * (a - b)
+      const syll = Math.max(0, Math.sin(t * 21 + Math.sin(t * 7) * 2))
+      return (a - b) * syll * Math.min(1, t / 0.1) * Math.min(1, (1.5 - t) / 0.3)
+    })
+  },
+  // two beats of a heart
+  thump: ctx =>
+    make(ctx, 0.5, 0.6, 981, t => {
+      const beat = (s: number) => (s > 0 ? Math.sin(TWO_PI * (44 + 30 * Math.exp(-s * 40)) * s) * Math.exp(-s * 18) : 0)
+      return beat(t) + beat(t - 0.17) * 0.7
+    }),
+  // a cracked bell a long way off
+  nightfall: ctx =>
+    make(ctx, 3.2, 0.5, 982, t => {
+      let v = 0
+      for (const [f, k, a] of [[98, 1.1, 1], [196.6, 1.5, 0.5], [233, 1.9, 0.42], [311, 2.6, 0.25], [523, 4.5, 0.14]] as const) v += Math.sin(TWO_PI * f * t + Math.sin(t * 4) * 0.15) * Math.exp(-t * k) * a
+      return v * Math.min(1, t / 0.006)
+    }),
+  // ---- guns: a crack (noise, all at once), a thump under it, and the air closing behind
+  gun_pistol: ctx => shotOf(ctx, 0.32, 991, 30, 170, 0.5, 14),
+  gun_light: ctx => shotOf(ctx, 0.2, 992, 46, 210, 0.35, 24),
+  gun_shotgun: ctx => shotOf(ctx, 0.75, 993, 13, 95, 1, 6.5),
+  gun_rifle: ctx => shotOf(ctx, 0.3, 994, 34, 130, 0.6, 15),
+  gun_sniper: ctx => shotOf(ctx, 1.1, 995, 17, 80, 0.9, 4),
+  // a falling, buzzing tone
+  gun_ray: ctx =>
+    make(ctx, 0.4, 0.5, 996, (t, r) => {
+      const f = 260 + 1500 * Math.exp(-t * 13)
+      return (Math.sin(TWO_PI * f * t + 3 * Math.sin(TWO_PI * 93 * t)) + 0.25 * (r() * 2 - 1) * Math.exp(-t * 40)) * Math.exp(-t * 9)
+    }),
+  // a roar of burning gas
+  gun_flame: ctx => {
+    let a = 0
+    let b = 0
+    return make(ctx, 0.36, 0.45, 1003, (t, r) => {
+      const n = r() * 2 - 1
+      a += (0.12 + 0.05 * Math.sin(t * 60)) * (n - a)
+      b += 0.02 * (a - b)
+      return (a - b) * Math.min(1, t / 0.05) * Math.min(1, (0.36 - t) / 0.16)
+    })
+  },
+  // a dry click
+  gun_empty: ctx => make(ctx, 0.07, 0.35, 997, (t, r) => (r() * 2 - 1) * Math.exp(-t * 160) + Math.sin(TWO_PI * 2100 * t) * Math.exp(-t * 130) * 0.5),
+  // the magazine out, a pause, a new one in
+  gun_reload: ctx =>
+    make(ctx, 0.75, 0.4, 998, (t, r) => {
+      const clack = (s: number, f: number) => (s > 0 ? ((r() * 2 - 1) * 0.8 + Math.sin(TWO_PI * f * s)) * Math.exp(-s * 70) : 0)
+      return clack(t - 0.02, 900) * 0.7 + clack(t - 0.5, 620) + clack(t - 0.56, 1300) * 0.5
+    }),
+  // the bolt let go
+  gun_ready: ctx =>
+    make(ctx, 0.26, 0.4, 999, (t, r) => {
+      const clack = (s: number, f: number) => (s > 0 ? ((r() * 2 - 1) * 0.7 + Math.sin(TWO_PI * f * s)) * Math.exp(-s * 85) : 0)
+      return clack(t, 1500) * 0.6 + clack(t - 0.09, 780)
+    }),
+  // the roll's tick
+  roll: ctx => make(ctx, 0.05, 0.3, 1001, t => Math.sin(TWO_PI * 1250 * t) * Math.exp(-t * 110)),
+  // and what it stops at: four quick notes up, ringing
+  lucky: ctx =>
+    make(ctx, 1.3, 0.4, 1002, t => {
+      let v = 0
+      for (const [i, f] of [523.3, 659.3, 784, 1046.5].entries()) {
+        const s = t - i * 0.075
+        if (s > 0) v += (Math.sin(TWO_PI * f * s) + 0.3 * Math.sin(TWO_PI * f * 2.76 * s) * Math.exp(-s * 9)) * Math.exp(-s * 4.2)
+      }
+      return v
+    }),
+  // three notes, warm: it is over
+  dawn: ctx =>
+    make(ctx, 2.2, 0.4, 983, t => {
+      let v = 0
+      for (const [at, f] of [[0, 392], [0.22, 493.9], [0.44, 587.3]] as const) {
+        const s = t - at
+        if (s > 0) v += (Math.sin(TWO_PI * f * s) + 0.25 * Math.sin(TWO_PI * f * 2 * s)) * Math.min(1, s / 0.03) * Math.exp(-s * 2)
+      }
+      return v
+    }),
   achieve: ctx =>
     make(ctx, 1.4, 0.5, 956, t => {
       // two bell notes a fifth apart (G5, D6), each with a soft second partial, the second ringing on

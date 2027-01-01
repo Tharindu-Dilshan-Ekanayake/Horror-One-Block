@@ -17,6 +17,8 @@ import { CINDER_ITEMS } from './cinder.ts'
 import { CIRCUIT_ITEMS } from './circuits.ts'
 import { DRIFT_ITEMS, TRIMS } from './drift.ts'
 import { SKY_ITEMS } from './skylands.ts'
+import { GUN_ITEMS } from './guns.ts'
+import { GEAR_ITEMS } from './gear.ts'
 import { potionItems } from '../potion-templates.ts'
 
 /** a backpack: 27 slots that travel inside the stack (inventory.ts) */
@@ -104,6 +106,8 @@ export const ITEMS: ItemData[] = [
   ...DRIFT_ITEMS,
   ...SKY_ITEMS,
   ...potionItems(),
+  ...GUN_ITEMS,
+  ...GEAR_ITEMS,
   // content phase 6: what creatures give
   { id: 'feather', name: 'Feather', category: 'misc' },
   { id: 'raw_chicken', name: 'Raw Chicken', category: 'food', food: { hunger: 2, saturation: 1.2 } },

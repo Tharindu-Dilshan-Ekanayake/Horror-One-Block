@@ -25,6 +25,7 @@
  */
 import { TRIMS, TRIM_MATERIALS } from './content/data/drift.ts'
 import { BLOCK_DEFS, ITEM_TO_BLOCK, PLACE_VARIANT, TOOLS, isBed, isBedHead, isChest } from './blocks.ts'
+import { QUICK, bagOf, planMake } from './quick.ts'
 import { ARMOR_SLOT_INDEX, EQUIP_SIZE, OFFHAND } from './combat.ts'
 import { BLOCK_DATA, ITEM_REGISTRY, RECIPE_REGISTRY, resolveIngredient } from './content/index.ts'
 import { RECIPE_BY_ID, consumeGrid, matchRecipe } from './crafting.ts'
@@ -78,7 +79,13 @@ export type InvOp =
   | { op: 'fill'; recipe: string; size: 2 | 3; all: boolean }
   /** stonecutter: one input from the inventory becomes the recipe's result (all = every input) */
   | { op: 'cut'; recipe: string; all: boolean }
+  /** the One Block horror: a recipe made `n` times straight from the bag (sim/quick.ts) */
+  | { op: 'make'; recipe: string; n?: number }
   | { op: 'openPack' }
+  /** put in order: the bag (not the hotbar), or the chest that is open */
+  | { op: 'sort'; space: 'inv' | 'chest' }
+  /** everything in the open chest that fits, into the bag */
+  | { op: 'takeAll' }
   /** put on the held armour piece (swaps with what is worn there) */
   | { op: 'wear' }
   | { op: 'swapHands' }
@@ -188,8 +195,19 @@ export default class Inventory {
     }
   }
   changed() {
+    if (this.quiet > 0) return
     this.noteSeen()
     for (const cb of this.listeners) cb()
+  }
+  private quiet = 0
+  /** several changes told as one, when the last is done (a bag from the server with newer actions on top:
+   * the screens would draw each step, back and forth) */
+  hold() {
+    this.quiet++
+  }
+  release(tell = true) {
+    if (this.quiet > 0) this.quiet--
+    if (tell) this.changed()
   }
 
   /** remember every item now in the inventory, cursor, grid and backpacks */
@@ -660,6 +678,8 @@ export type InvContext = {
   /** a grindstone is within reach; onGrind: experience it gives back (between half and all of xp) */
   grindstoneNear?: boolean
   onGrind?: (xp: number) => void
+  /** things are made straight from the bag here (the One Block horror) */
+  easy?: boolean
 }
 
 /** worn armour with the Curse of Clinging cannot come off */
@@ -746,6 +766,59 @@ const cutStone = (inv: Inventory, recipeId: string, all: boolean) => {
   return done > 0
 }
 
+/** quick crafting: a recipe made up to n times out of the bag; what does not fit in it goes to `spill` */
+const makeQuick = (inv: Inventory, id: string, n: number, spill?: (stacks: ItemStack[]) => void) => {
+  const r = QUICK.get(id)
+  if (!r) return false
+  const had = bagOf(inv.slots, inv.openPack)
+  let bag = had
+  let times = 0
+  while (times < n) {
+    const next = planMake(bag, r)
+    if (!next) break
+    bag = next
+    times++
+  }
+  if (!times) return false
+  // (used up first: that makes room)
+  for (const [k, was] of had) if (was > (bag.get(k) ?? 0)) inv.remove(k, was - (bag.get(k) ?? 0))
+  const over: ItemStack[] = []
+  const put = (k: string, count: number) => {
+    const left = inv.add(k, count)
+    if (left > 0) over.push({ id: k, count: left })
+  }
+  put(r.result.id, r.result.count * times)
+  // what was made on the way and is left (planks out of a log)
+  for (const [k, now] of bag) if (now > (had.get(k) ?? 0) && k !== '~heat') put(k, now - (had.get(k) ?? 0))
+  if (over.length) spill?.(over)
+  return true
+}
+
+/** does this action change the open chest too? */
+export const changesChest = (op: InvOp) => op.op === 'click' || op.op === 'shift' || op.op === 'takeAll' || (op.op === 'sort' && op.space === 'chest')
+
+const sameThing = (a: ItemStack, b: ItemStack) => a.id === b.id && !a.items && !b.items && JSON.stringify({ ...a, count: 0 }) === JSON.stringify({ ...b, count: 0 })
+/** slots from..to in order: like with like, full stacks first, by kind and name */
+const sortSlots = (slots: Slots, from: number, to: number) => {
+  const all: ItemStack[] = []
+  for (let i = from; i < to; i++) {
+    const s = slots[i]
+    if (!s) continue
+    const most = ITEM_REGISTRY.get(s.id)?.stack ?? 64
+    let left = s.count
+    for (const a of all) {
+      if (left <= 0 || a.count >= most || !sameThing(a, s)) continue
+      const n = Math.min(most - a.count, left)
+      a.count += n
+      left -= n
+    }
+    if (left > 0) all.push({ ...s, count: left })
+  }
+  const kind = (s: ItemStack) => ITEM_REGISTRY.get(s.id)?.category ?? ''
+  all.sort((a, b) => kind(a).localeCompare(kind(b)) || a.id.localeCompare(b.id) || b.count - a.count)
+  for (let i = from; i < to; i++) slots[i] = all[i - from] ?? null
+}
+
 const validIndex = (i: unknown, n: number): i is number => Number.isInteger(i) && (i as number) >= 0 && (i as number) < n
 
 /** Apply one player action. Returns false (and changes nothing) when it is not valid. */
@@ -792,6 +865,16 @@ export const applyInvOp = (inv: Inventory, op: InvOp, ctx: InvContext): boolean 
       else if (op.space === 'equip' && validIndex(op.i, EQUIP_SIZE)) quickMoveOut(inv, inv.equip, op.i)
       else return false
       break
+    case 'sort':
+      if (locked >= 0) return false
+      if (op.space === 'inv') sortSlots(inv.slots, HOTBAR_SIZE, INVENTORY_SIZE)
+      else if (op.space === 'chest' && ctx.chest && !ctx.chestRule) sortSlots(ctx.chest, 0, ctx.chest.length)
+      else return false
+      break
+    case 'takeAll':
+      if (locked >= 0 || !ctx.chest || ctx.chestRule) return false
+      for (let i = 0; i < ctx.chest.length; i++) if (ctx.chest[i]) quickMoveOut(inv, ctx.chest, i)
+      break
     case 'openPack':
       if (!isBackpack(inv.held) || locked >= 0) return false
       inv.openPack = inv.selected
@@ -828,6 +911,10 @@ export const applyInvOp = (inv: Inventory, op: InvOp, ctx: InvContext): boolean 
     case 'cut':
       if (typeof op.recipe !== 'string' || locked >= 0 || !ctx.cutterNear) return false
       if (!cutStone(inv, op.recipe, !!op.all)) return false
+      break
+    case 'make':
+      if (!ctx.easy || typeof op.recipe !== 'string' || locked >= 0) return false
+      if (!makeQuick(inv, op.recipe, Number.isInteger(op.n) ? Math.min(Math.max(op.n as number, 1), 64) : 1, ctx.spill)) return false
       break
     case 'enchant':
       if (!ctx.altar || locked >= 0 || !enchantItem(inv, op.choice, ctx.altar.shelves)) return false

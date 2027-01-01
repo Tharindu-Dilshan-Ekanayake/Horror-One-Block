@@ -134,6 +134,7 @@ export const ISLE_TRADES: Trade[] = [
   // Underground on: lava (with water: a stone maker), a bucket, iron
   T(2, ['cobblestone', 24], ['lava_bucket', 1], 2, 1), T(2, ['cobblestone', 10], ['bucket', 1], 2, 1),
   T(2, ['cobblestone', 16], ['iron_ingot', 2], 4, 1), T(2, ['gravel', 10], ['flint', 4], 4, 1),
+  T(2, ['iron_ingot', 2], ['ammo', 24], 6, 1), T(2, ['coal', 12], ['medkit', 1], 3, 1), T(3, ['iron_ingot', 10], ['pistol', 1], 1, 1),
   // Frozen Peaks on
   T(3, ['snow_block', 8], ['packed_ice', 2], 4, 1), T(3, ['oak_log', 8], ['spruce_sapling', 2], 4, 1), T(3, ['cobblestone', 20], ['leather', 3], 4, 1),
   // Sunken Shores on
@@ -144,7 +145,7 @@ export const ISLE_TRADES: Trade[] = [
   // Murky Marsh on
   T(6, ['mud', 12], ['willow_sapling', 1], 3, 1), T(6, ['cobblestone', 24], ['string', 6], 4, 1),
   // Forgotten Crypt on
-  T(7, ['bone', 10], ['saddle', 1], 1, 1), T(7, ['rotten_flesh', 16], ['leather', 4], 4, 1),
+  T(7, ['bone', 10], ['saddle', 1], 1, 1), T(7, ['gold_ingot', 10], ['shotgun', 1], 1, 1), T(7, ['rotten_flesh', 16], ['leather', 4], 4, 1),
   // Sunscorched Sands on
   T(8, ['sand', 16], ['cactus', 2], 4, 1), T(8, ['red_sand', 16], ['gold_ingot', 2], 4, 1),
   // the Cinderlands on

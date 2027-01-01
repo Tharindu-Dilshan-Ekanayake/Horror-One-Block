@@ -2,7 +2,8 @@
  * What the ground sounds like underfoot (footsteps): the kind of step (sfx.ts STEP_KINDS) for each
  * block. From its sound group, with what a group lumps together told apart by name: gravel and snow
  * break like sand, wool and carpets like leaves, metal blocks like stone. One small table, made the
- * first time it is asked for.
+ * first time it is asked for (audio/index.ts asks as the sound begins: in the middle of a player's first walk it
+ * was a stall of 30 ms on a slow phone).
  */
 import { BLOCK_DEFS, LIQUID } from '../../../server/src/sim/blocks.ts'
 import { STEP_KINDS, type StepKind } from './sfx'

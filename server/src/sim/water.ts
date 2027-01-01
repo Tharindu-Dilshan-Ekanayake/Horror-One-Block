@@ -15,6 +15,10 @@
  * - both flowing into the same cell: stone (a water and lava channel is an endless stone generator)
  * - lava falling onto water: stone
  *
+ * One Block worlds (`narrow`): water never runs sideways. It stays in the one cell it was poured into, and
+ * over a drop it falls straight down as a stream one block wide, which ends in the cell it lands in. Only
+ * a cell with sources on two opposite sides still fills (the bucket's endless trench). Lava is as ever.
+ *
  * Only changes start it: the worldgen seas and lava lakes are all sources and never move. Each change
  * queues the cell and its neighbours; a step looks at what was queued (at most MAX_STEP cells, the rest
  * wait). Server and single player run the same code (GameSession).
@@ -80,7 +84,12 @@ const SIDES = [
 ] as const
 
 /** what liquid L would make of the open cell (x, y, z): its flowing / falling / source block, or 0 */
-const reach = (L: Liquid, w: Get, x: number, y: number, z: number) => {
+const reach = (L: Liquid, w: Get, x: number, y: number, z: number, narrow = false) => {
+  if (narrow) {
+    if (isOf(L, w.getBlock(x, y + 1, z))) return L.fall
+    const between = (w.getBlock(x + 1, y, z) === L.src && w.getBlock(x - 1, y, z) === L.src) || (w.getBlock(x, y, z + 1) === L.src && w.getBlock(x, y, z - 1) === L.src)
+    return between && holds(L, w.getBlock(x, y - 1, z)) ? L.src : 0
+  }
   let sources = 0
   let best = 0
   for (const [dx, dz] of SIDES) {
@@ -108,9 +117,10 @@ const waterTouches = (w: Get, x: number, y: number, z: number) => {
 
 /**
  * What a cell should be now (its own block when no liquid touches it). `lava` false leaves lava's
- * own spreading out (it moves on its slower steps); where water and lava meet always counts.
+ * own spreading out (it moves on its slower steps); where water and lava meet always counts. `narrow`:
+ * water only falls (One Block).
  */
-export const liquidWants = (w: Get, x: number, y: number, z: number, lava = true): number => {
+export const liquidWants = (w: Get, x: number, y: number, z: number, lava = true, narrow = false): number => {
   const cur = w.getBlock(x, y, z)
   // lava that water touches hardens to stone
   if (isLava(cur) && waterTouches(w, x, y, z)) return B.stone
@@ -119,7 +129,7 @@ export const liquidWants = (w: Get, x: number, y: number, z: number, lava = true
   if (cur === B.water || cur === B.lava) return cur
   const open = cur === B.air || isFlowing(cur) || flowingOf(LAVA, cur) || washable(cur)
   if (!open) return cur
-  const water = reach(WATER, w, x, y, z)
+  const water = reach(WATER, w, x, y, z, narrow)
   const hot = reach(LAVA, w, x, y, z)
   // both flowing into one cell: stone; but beside a lava source the water runs in (and the source
   // then turns to stone)
@@ -135,7 +145,7 @@ export const liquidWants = (w: Get, x: number, y: number, z: number, lava = true
   return cur
 }
 /** (the water name of liquidWants: what water and lava make of a cell right now) */
-export const waterWants = (w: Get, x: number, y: number, z: number) => liquidWants(w, x, y, z, false)
+export const waterWants = (w: Get, x: number, y: number, z: number, narrow = false) => liquidWants(w, x, y, z, false, narrow)
 
 /**
  * The way flowing water pushes what is in it at (x, y, z): towards lower water and drops, (0, 0)
@@ -166,6 +176,8 @@ export class WaterFlow {
   private queue = new Set<string>()
   private timer = 0
   private steps = 0
+  /** One Block: water stays one block wide (it only falls) */
+  narrow = false
 
   constructor(
     private readonly world: Grid,
@@ -220,10 +232,10 @@ export class WaterFlow {
       const [x, y, z] = k.split(',').map(Number)
       if (!this.world.isLoaded(x, z)) continue
       const cur = this.world.getBlock(x, y, z)
-      const want = liquidWants(this.world, x, y, z, lavaStep)
+      const want = liquidWants(this.world, x, y, z, lavaStep, this.narrow)
       if (want !== cur) changes.push([x, y, z, want])
       // lava wanted to move: look again on its step
-      else if (!lavaStep && liquidWants(this.world, x, y, z, true) !== cur) later.push(k)
+      else if (!lavaStep && liquidWants(this.world, x, y, z, true, this.narrow) !== cur) later.push(k)
     }
     for (const k of later) this.queue.add(k)
     // all of a step's cells are judged on the same world, then changed

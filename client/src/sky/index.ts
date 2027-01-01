@@ -496,7 +496,9 @@ export default class Sky {
     this.moon.visible = eye === 'air' && open && my > -0.2 && !mood.cinder && !mood.drift
     const starAlpha = mood.drift ? 1 : (1 - smoother(d / 0.7)) * (1 - oc)
     this.starMaterial.opacity = starAlpha
-    this.stars.visible = eye === 'air' && open && starAlpha > 0.02 && !mood.cinder
+    // (LOW: none under a coloured moon, One Block's busiest nights: a draw call for specks hardly seen there)
+    const lost = (mood.tintK ?? 0) > 0.5 && quality.get().name === 'LOW'
+    this.stars.visible = eye === 'air' && open && starAlpha > 0.02 && !mood.cinder && !lost
     this.stars.position.copy(cam)
     this.stars.rotation.set(0, 0, moonTurn)
 

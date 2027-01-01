@@ -28,7 +28,10 @@ uniform float uSky;
 uniform vec3 uSkyColor;
 uniform vec3 uAmbient;
 uniform float uNight;
+/** how much of the lamps' light there is: 1, less for a moment when something blows on them (horror/haunts.ts) */
+uniform float uLamp;
 vec3 lightCurve(float sky, float block) {
+  block *= uLamp;
   float k = uNight * sky;
   float b = mix(block, min(pow(block, 1.2) * 1.12, 1.0), k);
   // (a lamp's own faces, at full light, keep their colour: only what it shines on turns warm)
@@ -141,6 +144,7 @@ export const terrainUniforms: { [k: string]: THREE.IUniform } = {
   uAmbient: { value: new THREE.Color(0, 0, 0) },
   /** how much night it is (0 day .. 1), for the lamps' pools (sky/index.ts) */
   uNight: { value: 0 },
+  uLamp: { value: 1 },
   uPlantFar: { value: 64 },
   // a flat array, not Vector4s: three would copy those into a new flat array at every upload
   uHeld: { value: new Float32Array(MAX_HELD * 4) },

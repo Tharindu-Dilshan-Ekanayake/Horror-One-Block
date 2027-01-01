@@ -14,6 +14,8 @@ import { DRIFT_LOOT } from './drift.ts'
 import { AUTUMN_LOOT } from './autumn.ts'
 import { SKY_LOOT } from './skylands.ts'
 import { ONEBLOCK_LOOT } from './oneblock.ts'
+import { LUCKY_LOOT } from './guns.ts'
+import { AIRDROP_LOOT } from './gear.ts'
 import { TOWNSFOLK_LOOT } from './townsfolk.ts'
 
 /** the same item, with a chance */
@@ -26,6 +28,8 @@ export const LOOT: LootTable[] = [
   ...AUTUMN_LOOT,
   ...SKY_LOOT,
   ...ONEBLOCK_LOOT,
+  ...LUCKY_LOOT,
+  ...AIRDROP_LOOT,
   ...TOWNSFOLK_LOOT,
   // blocks
   { id: 'drop/dirt', entries: [{ item: 'dirt' }] },

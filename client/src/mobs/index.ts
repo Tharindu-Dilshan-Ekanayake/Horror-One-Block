@@ -9,12 +9,14 @@
 import ItemBillboards from './itemBillboards'
 import DroppedBlocks, { isCubeItem } from './droppedBlocks'
 import * as THREE from 'three'
-import { buildMobModel, MOB_MODELS, modelKey } from './models'
+import { buildMobModel, MOB_MODELS, modelKey, wholeKey } from './models'
 import { getItem } from '../items'
-import { FLAG_BABY, FLAG_CURING, FLAG_LOVE, FLAG_SITTING, MOB_DEFS, MobType, VARIANT_GRAZE, mobFlags, mobVariant, type Mob } from '../../../server/src/sim/mobs.ts'
+import { FLAG_BABY, FLAG_CURING, FLAG_LOVE, FLAG_SITTING, MOB_DEFS, MobType, POSE_CLIMB, POSE_HOLD, VARIANT_GRAZE, mobFlags, mobVariant, type Mob } from '../../../server/src/sim/mobs.ts'
 import { XP_ORB } from '../../../server/src/sim/xp.ts'
 import { Track, type Pose } from '../network/interp'
-import { frameNow, uploadFirst } from '../utils'
+import { frameNow } from '../utils'
+import Packed from '../utils/packed'
+import Arms, { holdLean } from './arms'
 import { quality } from '../bloxity/quality'
 import NameTags from '../network/nameTags'
 
@@ -91,6 +93,8 @@ const PICK_FLY = 0.15
 /** pickups remembered (the word can come before the item is gone) */
 const PICKS = 8
 const dummy = new THREE.Object3D()
+// (turned, then bent forwards)
+dummy.rotation.order = 'YXZ'
 /** where a mob is drawn this frame (reused) */
 const drawn: Pose = { x: 0, y: 0, z: 0, ry: 0 }
 /** text ids of number keys (the single player sim's): made once each, not every frame for every mob */
@@ -156,6 +160,12 @@ type Smoothed = {
   litT: number
   /** a grazing sheep's head: 0 up .. 1 down (eased) */
   head: number
+  /** its long arms (arms.ts): out for so long (s; 0: not), climbing or holding, and the rim it climbs over */
+  armT: number
+  armed: number
+  edgeX: number
+  edgeY: number
+  edgeZ: number
 }
 
 /** a dropped item or experience orb, drawn evenly between its snapshots; after it is gone, maybe flying to the player */
@@ -227,6 +237,7 @@ export default class MobRenderer {
     this.camera = camera
     this.itemDraw = new ItemBillboards(scene, makeOrbTexture())
     this.blockDraw = new DroppedBlocks(scene)
+    this.arms = new Arms(scene, camera)
     for (let i = 0; i < ARROWS; i++) {
       const a = new THREE.Mesh(arrowGeometry, arrowMaterial)
       a.visible = false
@@ -264,6 +275,7 @@ export default class MobRenderer {
       scene.add(mesh)
       this.meshes[key] = mesh
       this.walks[key] = walk
+      this.packed[key] = new Packed(mesh, 'aWalk')
       this.ids[key] = new Array(MAX_PER_TYPE).fill('')
       this.counts[key] = 0
       this.modelKeys.push(key)
@@ -327,6 +339,12 @@ export default class MobRenderer {
   scene: THREE.Scene
   meshes: Record<string, THREE.InstancedMesh> = {}
   walks: Record<string, THREE.InstancedBufferAttribute> = {}
+  private packed: Record<string, Packed> = {}
+  readonly arms: Arms
+  /** the monster that holds the player ('' : none; world/index.ts) */
+  captor = ''
+  /** the top of the ground in a column, at or below y (world/index.ts sets it) */
+  groundTop: (x: number, y: number, z: number) => number = (_x, y) => y
   /** mob id per instance slot, for attack raycasts */
   ids: Record<string, string[]> = {}
   counts: Record<string, number> = {}
@@ -361,6 +379,12 @@ export default class MobRenderer {
   /** this frame's traders: where their tags go (x, y, z) */
   private traderAt = new Float32Array(TRADER_TAGS * 3)
   private traders = 0
+  /** the Double while it pretends: a player's name over it (doubleName: whose), at most one */
+  private pretender = ''
+  private pretenderCell = -1
+  private named = ''
+  private readonly pretenderAt = new THREE.Vector3()
+  doubleName: (id: string) => string = () => 'Player'
   frame = 0
   now = 0
   /** squared distance (blocks) past which mobs are not drawn this frame: the view's fog hides them */
@@ -411,7 +435,14 @@ export default class MobRenderer {
       this.traderCell = this.traderTags.take('Trader', '#ffd84a')
     }
     const tags = this.traderTags
+    if (this.pretender && this.pretender !== this.named) {
+      this.named = this.pretender
+      const name = this.doubleName(this.pretender)
+      if (this.pretenderCell < 0) this.pretenderCell = tags.take(name)
+      else tags.rename(this.pretenderCell, name)
+    }
     tags.begin()
+    if (this.pretender) tags.add(this.pretenderCell, this.pretenderAt.x, this.pretenderAt.y, this.pretenderAt.z)
     for (let i = 0; i < this.traders; i++) tags.add(this.traderCell, this.traderAt[i * 3], this.traderAt[i * 3 + 1], this.traderAt[i * 3 + 2])
     tags.end()
   }
@@ -459,8 +490,11 @@ export default class MobRenderer {
     for (let k = 0; k < keys.length; k++) this.counts[keys[k]] = 0
 
     this.traders = 0
+    this.pretender = ''
+    this.arms.begin()
     mobs?.forEach(this.updateMob)
-    if (this.traders || this.traderTags) this.tagTraders()
+    this.arms.end()
+    if (this.traders || this.pretender || this.traderTags) this.tagTraders()
 
     // (forEach, not for...of: that makes a little [id, value] array per mob, every frame)
     if (this.smoothed.size > 0) this.smoothed.forEach(this.sweepMob)
@@ -471,10 +505,8 @@ export default class MobRenderer {
       // models with no mob this frame are skipped entirely (three still sets up an empty mesh per frame)
       mesh.visible = mesh.count > 0
       if (!mesh.visible) continue
-      // (only the creatures drawn go to the GPU: see uploadFirst)
-      uploadFirst(mesh.instanceMatrix, mesh.count)
-      if (mesh.instanceColor) uploadFirst(mesh.instanceColor, mesh.count)
-      uploadFirst(this.walks[t], mesh.count)
+      // (only the creatures drawn go to the GPU, all about them in one upload)
+      this.packed[t].send(mesh.count)
     }
 
     this.itemDraw.begin(this.camera, this.now)
@@ -568,7 +600,7 @@ export default class MobRenderer {
       s = {
         track: new Track(this.now, m.x, m.y, m.z, m.ry), x: m.x, y: m.y, z: m.z, ry: m.ry, seen: 0, type, phase: 0, speed: 0, vy: 0, offX: 0, offZ: 0,
         soundT: 3 + Math.random() * 10, heartT: 0, hurt: false, fusing: false, hurtAt: 0, burning: false, mk, col: 0, k: 1, dieAt: 0, head: 0,
-        lit: 1, litTo: 1, litT: 0
+        lit: 1, litTo: 1, litT: 0, armT: 0, armed: 0, edgeX: 0, edgeY: 0, edgeZ: 0
       }
       this.smoothed.set(id, s)
     }
@@ -612,7 +644,9 @@ export default class MobRenderer {
     dummy.position.set(s.x, s.y, s.z)
     // a hollow townsperson being cured shakes
     // a boat rocks a little
-    dummy.rotation.set(0, s.ry, flags & FLAG_CURING ? Math.sin(this.now * 0.05) * 0.08 : isBoat ? Math.sin(this.now * 0.0014 + s.phase * 0.5) * 0.025 : 0)
+    // one that has somebody by the leg bends over them
+    const bent = s.armed & POSE_HOLD && type !== MobType.shroud ? holdLean(type) * Math.min(1, s.armT / 0.35) : 0
+    dummy.rotation.set(bent, s.ry, flags & FLAG_CURING ? Math.sin(this.now * 0.05) * 0.08 : isBoat ? Math.sin(this.now * 0.0014 + s.phase * 0.5) * 0.025 : 0)
     // a boomer swells while its fuse burns; babies are half size; gloops squash and stretch
     const k = (m.fuse > 0 ? 1 + m.fuse * 0.3 : 1) * (flags & FLAG_BABY ? 0.5 : 1)
     if (type === 10 || type === 11) {
@@ -627,6 +661,10 @@ export default class MobRenderer {
       // (over his hat)
       this.traderAt[t + 1] = s.y + (MOB_DEFS[TRADER]?.height ?? 1.95) * k + 0.55
       this.traderAt[t + 2] = s.z
+    }
+    if (mk === '40') {
+      this.pretender = id
+      this.pretenderAt.set(s.x, s.y + 2.12, s.z)
     }
     const walk = this.walks[mk].array as Float32Array
     walk[i * 4] = s.phase
@@ -654,7 +692,7 @@ export default class MobRenderer {
       const c = (variant & 15) % cols
       walk[i * 4 + 2] = (c % perRow) / perRow + 10 * (Math.floor(c / perRow) / rows)
     } else walk[i * 4 + 2] = 0
-    s.mk = mk
+    s.mk = wholeKey(mk)
     s.col = walk[i * 4 + 2]
     s.k = k
     s.burning = !!m.burning
@@ -675,6 +713,8 @@ export default class MobRenderer {
     else mesh.setColorAt(i, s.lit > 0.995 ? (hurt ? red : white) : litColor.copy(hurt ? red : white).multiplyScalar(s.lit))
     this.ids[mk][i] = id
     this.counts[mk] = i + 1
+    const armed = mk.endsWith('n') ? variant & (POSE_CLIMB | POSE_HOLD) : 0
+    if (armed || s.armed) this.reach(s, armed, hurt, id)
 
     // hearts over a mob in love; its sounds now and then, when hurt, when a boomer's fuse starts
     if (flags & FLAG_LOVE && (s.heartT -= dt) <= 0) {
@@ -729,7 +769,7 @@ export default class MobRenderer {
       this.blockDraw.add(def.block!, x, y + 0.2 + bob, z, 0.25 * size, this.now / 1000 + x * 1.7 + z * 0.9, count, sky ? 1 : 0.15, sky ? 0 : 0.55)
       return
     }
-    this.itemDraw.addItem(item, def.icon, x, y + 0.25 + bob, z, 0.35 * size)
+    this.itemDraw.addItem(item, x, y + 0.25 + bob, z, 0.35 * size)
   }
 
   /**
@@ -781,6 +821,34 @@ export default class MobRenderer {
       }
     }
     return false
+  }
+
+  /** the long arms of a monster that climbs over an edge or holds somebody */
+  private reach(s: Smoothed, armed: number, hurt: boolean, id: string) {
+    const height = MOB_DEFS[s.type as keyof typeof MOB_DEFS]?.height ?? 1.8
+    if (armed !== s.armed) {
+      s.armed = armed
+      s.armT = 0
+      if (armed & POSE_CLIMB) {
+        // (it hangs just outside the block it faces: that block's rim, and its top)
+        const ix = Math.round(Math.sin(s.ry))
+        const iz = Math.round(Math.cos(s.ry))
+        const bx = Math.floor(s.x + ix * 0.6)
+        const bz = Math.floor(s.z + iz * 0.6)
+        s.edgeX = bx + 0.5 - ix * 0.5
+        s.edgeZ = bz + 0.5 - iz * 0.5
+        s.edgeY = this.groundTop(bx, Math.floor(s.y + height + 2), bz)
+      }
+    }
+    if (!armed) return
+    s.armT += this.dt
+    if (armed & POSE_HOLD) {
+      // (down over the edge it holds on to somebody higher up)
+      const own = id === this.captor
+      const top = own ? s.y : this.groundTop(Math.floor(s.x + Math.sin(s.ry) * 0.75), Math.floor(s.y + 2.2), Math.floor(s.z + Math.cos(s.ry) * 0.75))
+      this.arms.hold(s, height, hurt, own, top > s.y && top < s.y + 1.7 ? top : s.y)
+    }
+    else this.arms.climb(s, height, hurt)
   }
 
   /** a killed mob: red, tipping over onto its side (like Java), then a puff (see update) */
@@ -836,6 +904,7 @@ export default class MobRenderer {
     this.itemTracks.clear()
     for (const t in this.meshes) {
       this.meshes[t].count = 0
+      this.meshes[t].visible = false
       this.counts[t] = 0
     }
     this.itemDraw.clear()

@@ -15,14 +15,14 @@ const SAVE_WAIT_MS = 4000
 const OPEN_WAIT_MS = 20_000
 
 type Mob = MobSnapshot & { rider: string }
-type State = { seed: number; gen: number; time: number; mode: number; peaceful: boolean; online: number; players: Map<string, object>; mobs: Map<string, Mob>; items: Map<string, ItemSnapshot>; signs: Map<string, string> }
+type State = { seed: number; gen: number; time: number; mode: number; peaceful: boolean; online: number; players: Map<string, object>; mobs: Map<string, Mob>; items: Map<string, ItemSnapshot>; signs: Map<string, string>; furnaces: Map<string, object> }
 
 export class SoloRoom {
   readonly sessionId = SOLO_ID
   /** ('' : not a room anyone could join) */
   readonly roomId = ''
   readonly reconnection = { enabled: false }
-  readonly state: State = { seed: 0, gen: 0, time: 0, mode: 1, peaceful: true, online: 1, players: new Map(), mobs: new Map(), items: new Map(), signs: new Map() }
+  readonly state: State = { seed: 0, gen: 0, time: 0, mode: 1, peaceful: true, online: 1, players: new Map(), mobs: new Map(), items: new Map(), signs: new Map(), furnaces: new Map() }
   private worker = new SoloWorker()
   private handlers = new Map<string, (m: unknown) => void>()
   private stateCbs: ((s: State) => void)[] = []
@@ -37,8 +37,12 @@ export class SoloRoom {
   }
 
   /** a map from its save (null: a new one), ready to play */
-  static open(seed: number, save: WorldSave | null, keep: (save: WorldSave) => Promise<void>) {
+  static open(seed: number, save: WorldSave | null, horror: boolean, keep: (save: WorldSave) => Promise<void>) {
     const room = new SoloRoom(keep)
+    if (horror) {
+      room.state.mode = 2
+      room.state.peaceful = false
+    }
     return new Promise<SoloRoom>((resolve, reject) => {
       const fail = (why: string) => {
         room.leave()
@@ -57,7 +61,7 @@ export class SoloRoom {
         room.opened = null
         resolve(room)
       }
-      room.post({ t: 'open', seed, save })
+      room.post({ t: 'open', seed, save, horror })
       document.addEventListener('visibilitychange', room.onVisible)
       window.addEventListener('pagehide', room.onGone)
     })
@@ -93,6 +97,24 @@ export class SoloRoom {
         if (e.text === null) s.signs.delete(e.key)
         else s.signs.set(e.key, e.text)
         return
+      case 'furnace': {
+        // (as the room's state has them: schema FurnaceState)
+        const d = e.data
+        if (!d) s.furnaces.delete(e.key)
+        else
+          s.furnaces.set(e.key, {
+            inId: d.input?.id ?? '',
+            inCount: d.input?.count ?? 0,
+            fuelId: d.fuel?.id ?? '',
+            fuelCount: d.fuel?.count ?? 0,
+            outId: d.output?.id ?? '',
+            outCount: d.output?.count ?? 0,
+            burn: d.burn,
+            burnMax: d.burnMax,
+            cook: d.cook
+          })
+        return
+      }
       case 'save':
         void this.keep(e.save).finally(() => {
           this.waiting.get(e.rid)?.()

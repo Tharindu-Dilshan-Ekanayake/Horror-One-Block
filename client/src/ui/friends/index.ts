@@ -6,6 +6,9 @@
  * Plain DOM in the busy panel's box, made once; nothing per frame. (It imports nothing: what it needs
  * comes from the host, so the first chunk and this one share no module, and no third chunk is split off.)
  */
+/** which game the page is (index.html says so) */
+const GAME_TITLE = document.title
+const HORROR = document.documentElement.classList.contains('horror')
 const div = (className: string, text = '') => {
   const d = document.createElement('div')
   d.className = className
@@ -99,7 +102,7 @@ const presenceOf = (f: LegionFriend, game: string): [number, string, string] => 
   const p = f.presence
   const s = p?.status ?? 'offline'
   if (s === 'in-game' || s === 'in_game')
-    return p?.gameSlug === game ? [0, 'here', 'Playing Build Your Pixel Island'] : [2, 'busy', p?.gameName ? `Playing ${p.gameName}` : 'In a game']
+    return p?.gameSlug === game ? [0, 'here', `Playing ${GAME_TITLE}`] : [2, 'busy', p?.gameName ? `Playing ${p.gameName}` : 'In a game']
   if (s === 'online') return [1, 'on', 'Online']
   if (s === 'away') return [3, 'away', 'Away']
   return [4, 'off', 'Offline']
@@ -128,7 +131,7 @@ export class InvitePanel {
       this.status.classList.toggle('ok', ok)
     }
     this.shareBtn = button('Share...', () => {
-      void navigator.share?.({ title: 'Build Your Pixel Island', text: 'Come and see my island in Build Your Pixel Island!', url: this.link }).catch(() => {})
+      void navigator.share?.({ title: GAME_TITLE, text: HORROR ? 'Help! Something is climbing onto my block. Come and play One Block Horror with me!' : 'Come and see my island in Build Your Pixel Island!', url: this.link }).catch(() => {})
     })
     this.copyBtn = button('Copy Link', () => void copy(this.link).then(say))
     this.panel.box.append(
@@ -138,7 +141,7 @@ export class InvitePanel {
       this.shareBtn,
       this.copyBtn,
       this.status,
-      div('friends-note', `Up to ${this.host.seats} players, each on an island of their own. Everyone's island is saved with them.`),
+      div('friends-note', HORROR ? `Up to ${this.host.seats} players, each with a block of their own, side by side.` : `Up to ${this.host.seats} players, each on an island of their own. Everyone's island is saved with them.`),
       button('Done', () => this.panel.hide())
     )
   }

@@ -20,6 +20,7 @@ import { HEIGHT } from '../../../server/src/sim/constants.ts'
 import { getItem } from '../items'
 import { HELD_SHARE, heldGlow } from '../voxel/heldLight'
 import { ITEM_REGISTRY } from '../../../server/src/sim/content/index.ts'
+import { gunGeometry, isGunModel } from './guns'
 import { CONNECT_GROUP, KIND_CODE, SHAPE_KIND, modelParts, shapeBoxes } from '../../../server/src/sim/shapes.ts'
 
 const FLAT_IN_HAND = new Set([KIND_CODE.ladder, KIND_CODE.pot, KIND_CODE.campfire, KIND_CODE.paper, KIND_CODE.door, KIND_CODE.pane, KIND_CODE.rail, KIND_CODE.lever, KIND_CODE.button, KIND_CODE.wire, KIND_CODE.skull])
@@ -45,7 +46,9 @@ export const HAND_POSE = {
    */
   // turned well round (about 80 degrees) so the tool reaches forward out of the fist and shows its
   // side and depth, like the classic held tool (a face-on sprite looked pasted onto the hand)
-  flat: { pos: [0.27, -0.24, -0.64], rot: [0.15, -1.4, 0.95], size: 0.5, grip: [-0.3, -0.3], at: [0, 0, 0] }
+  flat: { pos: [0.27, -0.24, -0.64], rot: [0.15, -1.4, 0.95], size: 0.5, grip: [-0.3, -0.3], at: [0, 0, 0] },
+  /** a gun: its grip here, turned in a little so its side shows; `aim`: the grip with the sights at the eye */
+  gun: { pos: [0.25, -0.27, -0.56], rot: [0.02, 0.07, 0], size: 0.92, aim: [0, -0.2, -0.5] }
 }
 /** items that face forward instead (a shield, a bow): seen edge-on they are a thin line */
 const FLAT_ROT: Record<string, [number, number, number]> = { shield: [-0.3, -0.75, 0.8], bow: [-0.15, -0.95, 0.65] }
@@ -76,7 +79,7 @@ const SKIN = 0xc69067
 const SLEEVE = 0x4d8fd6
 
 /** stem: a sprite made from a block texture (torch, plant), held at its foot */
-type Item = { mesh: THREE.Mesh; flat: boolean; stem?: boolean }
+type Item = { mesh: THREE.Mesh; flat: boolean; stem?: boolean; gun?: boolean }
 
 export type HandState = {
   /** shown at all (playing, alive, awake, first person) */
@@ -91,7 +94,7 @@ export type HandState = {
   eye: THREE.Vector3
   yaw: number
   pitch: number
-  /** a held right-click: '' | 'bow' | 'shield' | 'eat', for how long, and the bow's draw (0..1) */
+  /** a held right-click: '' | 'bow' | 'shield' | 'eat' | 'aim' (a gun's sights; 'reload': it is being filled), for how long, and the bow's draw (0..1) */
   use: string
   useTime: number
   draw: number
@@ -154,6 +157,8 @@ export default class FirstPersonHand {
   private lastYaw = 0
   private lastPitch = 0
   private exposure = 1
+  /** a shot just fired pushes the gun back (1 .. 0) */
+  private recoil = 0
   private exposureTarget = 1
   private lightTimer = 0
   private lookTimer = 0
@@ -191,7 +196,7 @@ export default class FirstPersonHand {
     this.armHolder.quaternion.premultiply(TMP_Q.setFromAxisAngle(dir, P.roll))
     // (a phone held upright: smaller still, the hand and block filled a third of the narrow view)
     if (this.arm) this.arm.scale.setScalar(P.scale * (0.5 + 0.5 * fit))
-    const it = this.item?.flat ? P.flat : P.block
+    const it = this.item?.gun ? P.gun : this.item?.flat ? P.flat : P.block
     if (this.item?.flat) {
       // in the fist: the end of the arm (shoulder + its direction * its length), the sprite's grip point there
       const len = this.armLen * (this.arm?.scale.y ?? P.scale)
@@ -266,6 +271,12 @@ export default class FirstPersonHand {
   /** an item's model for other players' hands (cached; null while its icon still decodes) */
   heldModel(id: string): Item | null {
     return this.itemFor(id)
+  }
+
+  /** the gun goes off */
+  kick() {
+    this.recoil = 1
+    this.swing = 1
   }
 
   /** the arm swings once (placing, using, hitting); mining swings on its own */
@@ -372,7 +383,8 @@ export default class FirstPersonHand {
     if (this.items.has(id)) return this.items.get(id) ?? null
     const def = getItem(id)
     let item: Item | null = null
-    if (def) {
+    if (isGunModel(id)) item = { mesh: new THREE.Mesh(gunGeometry(id), this.flatMaterial), flat: false, gun: true }
+    else if (def) {
       const block = def.block
       // small shapes (lanterns, ladders, chains, pots, campfires, paper lanterns) are held as their icon
       const own = block !== undefined && BLOCK_DEFS[block]?.name === id && !FLAT_IN_HAND.has(SHAPE_KIND[block])
@@ -687,9 +699,30 @@ export default class FirstPersonHand {
     this.offRoot.position.set(-Math.sin(this.walk) * 0.02 * this.bob, -Math.abs(Math.cos(this.walk)) * 0.03 * this.bob - this.equipDip * 0.08, 0)
     this.offHolder.position.x = this.offX
     this.offHolder.position.y = this.offY
+    if (this.recoil > 0) {
+      const k = this.recoil * this.recoil * (this.useKind === 'aim' && s.use ? 0.6 : 1)
+      this.root.position.z += 0.07 * k
+      this.root.position.y += 0.012 * k
+      this.pivot.rotation.x += 0.13 * k
+      this.recoil = Math.max(0, this.recoil - dt * 9)
+    }
     if (u > 0.002) {
       const r = this.root.position
       const k = this.useKind
+      if (k === 'aim' && this.item?.gun) {
+        // the sights come up to the middle of the view
+        const g = this.pose.gun
+        r.x += (g.aim[0] - g.pos[0] * this.fit) * u
+        r.y += (g.aim[1] - g.pos[1] - (1 - this.fit) * 0.14) * u
+        r.z += (g.aim[2] - g.pos[2]) * u
+        this.pivot.rotation.y -= g.rot[1] * u
+      } else if (k === 'reload') {
+        // down and turned over while the other hand is busy with it
+        r.x -= 0.05 * u
+        r.y -= (0.1 + Math.abs(Math.sin(s.useTime * 7)) * 0.025) * u
+        this.pivot.rotation.x -= 0.35 * u
+        this.pivot.rotation.z += 0.3 * u
+      }
       if (k === 'eat') {
         // to the mouth, bobbing with each bite
         const chew = Math.abs(Math.sin(s.useTime * 15)) * 0.03 * u

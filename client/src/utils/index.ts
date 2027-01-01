@@ -106,6 +106,18 @@ if (typeof window !== 'undefined') {
 }
 
 /**
+ * An element's only text changed in place. `textContent =` puts a new text node in, and a new node makes the
+ * browser look the whole page's `body:has(...)` rules over again: with every shot of a gun that was the most
+ * of what the shot cost on a slow phone.
+ */
+export const setText = (e: Element, text: string) => {
+  const t = e.firstChild
+  if (t && t.nodeType === 3 && !t.nextSibling) {
+    if ((t as Text).data !== text) (t as Text).data = text
+  } else e.textContent = text
+}
+
+/**
  * Send only the first `n` items of a per-frame attribute (an instanced mesh's matrices, colours, tiles)
  * to the GPU when it is next drawn. Left alone, three sends the whole array every time: the pools are
  * sized for the busiest scene (420 dropped blocks, 320 crumbs), so a phone mining in One Block sent about
@@ -119,3 +131,13 @@ export const uploadFirst = (a: { updateRange: { offset: number; count: number };
   a.updateRange.count = Math.min(n, a.count) * a.itemSize
   a.needsUpdate = true
 }
+
+/**
+ * The window's size (CSS pixels), for code that runs while playing: asking the window itself has the page's
+ * styles and layout brought up to date first, 10 ms on a slow phone when something on the HUD has just changed.
+ */
+export const screenSize = { w: window.innerWidth, h: window.innerHeight }
+window.addEventListener('resize', () => {
+  screenSize.w = window.innerWidth
+  screenSize.h = window.innerHeight
+})

@@ -14,6 +14,7 @@
  * their block (Control.held) and region uploads are not held back (VoxelTerrain.loading).
  */
 import { bootShown } from '../boot'
+import { wantsIsles } from './rooms'
 import type Control from '../control'
 import type VoxelTerrain from '../voxel'
 
@@ -37,11 +38,41 @@ const MAX_MS = 15000
 /** up this long (ms) and the world never came (a failed start): away */
 const NEVER_MS = 30000
 /** the game's name: the islands made here before a room is in go by it (ui/index.ts openLocalIsles) */
-export const GAME_TITLE = 'Build Your Pixel Island'
+const HORROR = !wantsIsles()
+export const GAME_TITLE = HORROR ? 'One Block Horror' : 'Build Your Pixel Island'
+/**
+ * The browser draws the page's own layers with shaders it makes at the first layer of each kind: one being
+ * stretched, one sliding, one sliding as it fades, writing that does. Each held the picture up for 20 to 50 ms
+ * in the first fight (a bar, a note, a damage number). So one of each, tiny or too faint to see, moves on this
+ * screen the first time it is up (style.css .es-warm).
+ */
+let layerKit: HTMLElement | null = null
+let layersWarm = false
+const dropLayers = () => {
+  layerKit?.remove()
+  layerKit = null
+}
 /** the fade out (ms; style.css .enter-screen) */
 const FADE_MS = 350
 
-const TIPS = [
+const HORROR_TIPS = [
+  'Tip: your block never runs out. Break it and the next one is there',
+  'Tip: light every edge before night: they climb where it is dark',
+  'Tip: a fence along the edge and nobody can drag you over it',
+  'Tip: dragged by the leg? Hit it or shoot it until it lets go',
+  'Tip: thrown over the edge? Jump at once to catch it again',
+  'Tip: a friend is dragged away? Hit what holds them, your blows count most',
+  'Tip: it stands still while you look at it. Do not look away',
+  'Tip: every fifth night the moon is red. Light does not help then',
+  'Tip: a frost moon bites: stay by a torch',
+  'Tip: not every chest is a chest',
+  'Tip: feed two animals of a kind and there will be a third',
+  'Tip: shears for wool, a bucket for milk, and hens lay by themselves',
+  'Tip: bones for a wolf, fish for a cat: they stay with you',
+  'Tip: a bridge of 20 blocks reaches the meadow and its animals',
+  'Tip: a bed takes you through the night, if nothing is near'
+]
+const TIPS = HORROR ? HORROR_TIPS : [
   'Tip: your island is yours alone: nobody else can break what you build',
   'Tip: your island comes with you: it is there again in whichever map you join',
   'Tip: Event Island takes you to the New Year event, My Island brings you back',
@@ -166,10 +197,21 @@ export default class EnterScreen {
     this.titleEl.classList.toggle('hidden', !named)
     this.el.classList.toggle('named', named)
     if (!again) this.tipEl.textContent = boot?.tip || TIPS[Math.floor(Math.random() * TIPS.length)]
-    this.paint(this.shown, 'Shaping the land')
+    this.warmLayers()
+    this.paint(this.shown, HORROR ? 'Loading the island...' : 'Shaping the land')
     this.el.classList.remove('hidden', 'gone')
     this.control.held = true
     this.terrain.loading = true
+  }
+
+  private warmLayers() {
+    if (layersWarm) return
+    layersWarm = true
+    const kit = (layerKit = document.createElement('div'))
+    kit.className = 'es-warm'
+    kit.setAttribute('aria-hidden', 'true')
+    kit.innerHTML = '<i><b></b></i><i></i><i></i><i></i>'
+    this.el.appendChild(kit)
   }
 
   /** a step of its own on the bar's line while the world is not started yet (its copy got from the account) */
@@ -230,7 +272,7 @@ export default class EnterScreen {
       this.finish()
       return
     }
-    this.paint(this.shown, !this.whole ? 'Building around you' : !this.roomIn ? (left ? 'Shaping the land' : this.roomStep || 'Joining the map...') : 'Getting your island ready')
+    this.paint(this.shown, !this.whole ? 'Building around you' : HORROR ? 'Loading the island...' : !this.roomIn ? (left ? 'Shaping the land' : this.roomStep || 'Joining the map...') : 'Getting your island ready')
   }
 
   /** the bar, percent and step (the page only when they change) */
@@ -241,6 +283,7 @@ export default class EnterScreen {
       this.barEl.style.width = `${pct}%`
       this.el.style.setProperty('--p', `${Math.max(4, pct)}%`)
       this.pctEl.textContent = `${pct}%`
+      if (layerKit) layerKit.lastElementChild!.textContent = `${pct}`
     }
     if (step !== this.stepShown) {
       this.stepShown = step
@@ -259,6 +302,7 @@ export default class EnterScreen {
     this.el.classList.add('gone')
     this.goneTimer = setTimeout(() => {
       this.goneTimer = 0
+      dropLayers()
       this.open = this.fading = false
       this.el.classList.add('hidden')
     }, FADE_MS)
@@ -275,5 +319,6 @@ export default class EnterScreen {
     }
     this.open = this.fading = false
     this.el.classList.add('hidden', 'gone')
+    dropLayers()
   }
 }

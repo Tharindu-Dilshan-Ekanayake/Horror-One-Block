@@ -9,9 +9,14 @@
     />
     <meta
       name="description"
-      content="Build Your Pixel Island: your own island in the sea, block by block. 6 players a map, an island for each that only its player can change, and an event island in the middle. In your browser!"
+      content="One Block Horror: one block in the dark, and it never runs out. Break it, build on it, tame animals, and hold on when something climbs over the edge at night. Alone or in a party of up to 5, in your browser!"
     />
-    <title>Build Your Pixel Island</title>
+    <title>One Block Horror</title>
+    <!-- the page is the One Block horror; with ?isles the pixel islands (src/ui/rooms.ts wantsIsles) -->
+    <script>
+      if (/[?&]isles\b/.test(location.search)) document.title = 'Build Your Pixel Island'
+      else document.documentElement.className = 'horror'
+    </script>
     <!-- Boxity SDK: loads beside the game's own code (async: on a slow phone it took 2 s, and held the game's script back all that time). The game starts its engine meanwhile and waits for it (window.__sdkLoad) only before its first SDK call (boxity.init in src/main.ts) -->
     <!-- the player's island as this device last had it (src/saves/home.ts): asked for before the game's code is here,
          so nothing waits for it (asked for by that code it came 0.2 s later on a slow phone, 2026-12-28) -->
@@ -36,7 +41,7 @@
     <!-- (fetchpriority: an async script is fetched at low priority, behind the game's own code: 2 to 2.8 s on a phone on 4G, and the way into a room waits for it) -->
     <script async fetchpriority="high" src="https://sdk.bloxity.io/v1/legion-sdk.min.js" onload="__sdkLoaded(true)" onerror="__sdkLoaded(false)"></script>
     <!-- the way into a room (src/network warmJoin) asks these servers first thing: their connections are opened now, while the game's code downloads. Quick Play's server; the matchmaker twice: the SDK asks it without cookies, the Colyseus client with them -->
-    <link rel="preconnect" href="https://build-your-pixel-island.host.bloxity.io" crossorigin />
+    <link rel="preconnect" href="https://horror-one-block.host.bloxity.io" crossorigin />
     <link rel="preconnect" href="https://play.bloxity.io" crossorigin />
     <link rel="preconnect" href="https://play.bloxity.io" />
     <!-- the boot screen: styled from the first byte (the game's stylesheet comes with its script), nothing unstyled shows -->
@@ -126,11 +131,36 @@
         .scene-bar::after, .scene .clouds, .scene .glints, .scene .boat { animation: none; }
         .scene .drop { display: none; }
       }
+      /* One Block Horror (the page as it opens; the sunny island above is ?isles): night, a blood moon, something long
+         swimming in the sky, and one block with somebody on it. The block fills with colour as the game loads (--p) */
+      html.horror, html.horror body { background: #07050b; }
+      .scene.dark { background: linear-gradient(#040309 0, #0d0714 34%, #2a0c16 62%, #5a1517 79%, #240809 90%, #0a0407 100%); }
+      .scene.dark .logo { width: min(86vw, 82vh, 600px); }
+      .scene.dark .moon { position: absolute; left: 73%; top: 25%; width: calc(var(--w) * 0.12); height: calc(var(--w) * 0.12); background: #d9b7a4;
+        box-shadow: inset calc(var(--w) * -0.02) calc(var(--w) * -0.016) 0 #a8705f, 0 0 0 calc(var(--w) * 0.012) #b8302a55, 0 0 0 calc(var(--w) * 0.032) #b8302a22; }
+      .scene.dark .beast { position: absolute; left: 4%; top: 30%; width: calc(var(--w) * 0.62); animation: scene-drift 40s ease-in-out infinite alternate; }
+      .scene.dark .ruins { position: absolute; left: 50%; bottom: 0; width: max(100%, calc(var(--w) * 1.15)); transform: translateX(-50%); }
+      .scene.dark .isle { top: 62%; width: calc(var(--w) * 0.36); transform: translate(-50%, -50%); animation: scene-float 5s ease-in-out infinite alternate; }
+      .scene.dark .land { width: 100%; }
+      .scene.dark .blk { position: absolute; left: 0; top: 0; width: 100%; clip-path: inset(calc(100% - (18% + var(--p, 4%) * 0.82)) 0 0 0); transition: clip-path 0.35s ease; }
+      @keyframes scene-float { from { transform: translate(-50%, -51.5%); } to { transform: translate(-50%, -48.5%); } }
+      html.horror #boot .step, html.horror .enter-screen .es-info { color: #f4dcd6; text-shadow: 1px 1px 0 #000; }
+      html.horror #boot .tip, html.horror .enter-screen .es-tip { color: #c9a9a4; text-shadow: 1px 1px 0 #000; }
+      html.horror .enter-screen { background: #07050b; }
+      html.horror .scene-bar { background: #1a080b; border-color: #000; box-shadow: 0 0 0 2px #7a2a26; }
+      html.horror .scene-bar > div { background: repeating-linear-gradient(90deg, #0000 0 calc(10% - 2px), #1a080b calc(10% - 2px) 10%) 0 0 / min(340px, 74vw) 100%, linear-gradient(#ff5a48, #d2261f 55%, #8a1210); }
+      html.horror #boot .fail { text-shadow: 1px 1px 0 #000; }
+      @media (max-aspect-ratio: 3/4) {
+        .scene.dark .moon { left: 68%; top: 31%; }
+        .scene.dark .beast { top: 34%; }
+        .scene.dark .isle { width: calc(var(--w) * 0.44); }
+      }
+      @media (prefers-reduced-motion: reduce) { .scene.dark .isle, .scene.dark .beast { animation: none; } }
     </style>
   </head>
   <body>
     <div id="boot" aria-live="polite">
-      <h1>Build Your Pixel Island</h1>
+      <h1>One Block Horror</h1>
       <div class="bar scene-bar"><div></div></div>
       <div class="step">Loading...</div>
       <div class="tip"></div>
@@ -319,11 +349,97 @@
         })
         return scene
       }
+      if (document.documentElement.className === 'horror') window.__scene = function () {
+        var scene = document.createElement('div')
+        scene.className = 'scene dark'
+        function add(to, tag, cls) { var e = document.createElement(tag); e.className = cls; to.appendChild(e); return e }
+        function px(to, cls, w, h, f) {
+          var c = add(to, 'canvas', cls), g
+          c.width = w; c.height = h
+          g = c.getContext('2d')
+          if (g) f(function (x, y, w, h, col) { g.fillStyle = col; g.fillRect(x, y, w, h) })
+        }
+        function rnd(x, y) { var s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return s - Math.floor(s) }
+        add(scene, 'i', 'moon')
+        // something long swims through the sky: a spine, ribs, a skull with white eyes
+        px(scene, 'beast', 220, 84, function (r) {
+          var c = '#1c0a14', i, k, x, y, h, len
+          for (i = 0; i < 27; i++) {
+            x = 158 - i * 6; y = 30 + Math.round(Math.sin(i * 0.42) * 7); h = Math.max(2, 8 - (i >> 2))
+            r(x, y - (h >> 1), 5, h, c); r(x + 1, y - h, 2, h >> 1, c)
+            if (i < 15) { len = 26 - Math.abs(i - 5) * 2; for (k = 0; k < len; k++) r(x + 1 - (k >> 2), y + (h >> 1) + k, 2, 1, c) }
+          }
+          r(160, 20, 24, 17, c); r(182, 24, 18, 11, c); r(164, 41, 32, 5, c)
+          for (i = 0; i < 6; i++) { r(170 + i * 5, 35, 2, 5, c); r(172 + i * 5, 38, 2, 4, c) }
+          for (i = 0; i < 9; i++) { r(140 - i * 3, 42 + i * 4, 3, 5, c); r(118 - i * 3, 40 + i * 4, 3, 5, c) }
+          r(174, 26, 5, 4, '#fff4ee'); r(187, 27, 4, 3, '#fff4ee')
+        })
+        px(scene, 'ruins', 400, 110, function (r) {
+          var i, x, w, h, y, t
+          for (i = 0; i < 12; i++) {
+            x = Math.floor(i * 34 + rnd(i, 3) * 16); w = 10 + Math.floor(rnd(i, 4) * 20); h = 14 + Math.floor(rnd(i, 5) * 44); y = 110 - h
+            if (x > 130 && x < 250) { h = h >> 1; y = 110 - h }
+            var c = i % 2 ? '#140609' : '#1f090d'
+            r(x, y, w, h, c); r(x, y - 5, Math.max(3, w >> 2), 5, c); r(x + w - 4, y - 3, 4, 3, c)
+            for (t = 0; t < 3; t++) if (rnd(i, 20 + t) > 0.72) r(x + 3 + Math.floor(rnd(i, 30 + t) * (w - 7)), y + 5 + t * 9, 2, 3, '#c8482e')
+          }
+          for (i = 0; i < 400; i += 4) { h = 4 + Math.floor(rnd(i, 9) * 9); r(i, 110 - h, 4, h, '#0a0407') }
+        })
+        px(scene, 'logo', 356, 104, function (r) {
+          var L = { O: [14, 17, 17, 17, 17, 17, 14], N: [17, 25, 21, 19, 17, 17, 17], E: [31, 16, 16, 30, 16, 16, 31], B: [30, 17, 17, 30, 17, 17, 30], L: [16, 16, 16, 16, 16, 16, 31],
+            C: [14, 17, 16, 16, 16, 17, 14], K: [17, 18, 20, 24, 20, 18, 17], H: [17, 17, 17, 31, 17, 17, 17], R: [30, 17, 17, 30, 20, 18, 17] }
+          function write(text, x0, y0, s, face, edge) {
+            for (var go = 0; go < 3; go++)
+              for (var i = 0, at = x0; i < text.length; i++) {
+                var g = L[text.charAt(i)]
+                if (g) for (var y = 0; y < 7; y++) for (var x = 0; x < 5; x++) if (g[y] & (16 >> x)) {
+                  var X = at + x * s, Y = y0 + y * s
+                  if (go === 0) r(X - 2, Y + 4, s + 4, s + 4, '#00000088')
+                  else if (go === 1) r(X - 2, Y - 2, s + 4, s + 6, edge)
+                  else face(X, Y, s, y, i * 5 + x)
+                }
+                at += g ? 5 * s + 6 : 2 * s + 4
+              }
+          }
+          write('ONE BLOCK', 47, 4, 5, function (X, Y, s, y, n) { r(X, Y, s, s, y > 4 ? '#c9c3cf' : '#ffffff'); if (rnd(n, y) > 0.8) r(X + 1, Y + 1, 2, 2, '#a9a2b2') }, '#1b1424')
+          write('HORROR', 67, 48, 6, function (X, Y, s, y, n) {
+            r(X, Y, s, s, y < 2 ? '#ff4a3c' : y < 5 ? '#dc2620' : '#a81614')
+            if (rnd(n, y) > 0.7) r(X + 1, Y + 2, 3, 2, '#7d0d0e')
+            // it runs down
+            if (y === 6 && rnd(n, 77) > 0.45) { var d = 3 + Math.floor(rnd(n, 78) * 9); r(X + 2, Y + s, 2, d, '#a81614'); r(X + 2, Y + s + d, 2, 2, '#dc2620') }
+          }, '#2b0508')
+        })
+        var isle = add(scene, 'div', 'isle')
+        /** the block, whoever is on it, and the hand over its edge; lit: in colour, else as a shadow */
+        function block(lit) {
+          return function (r) {
+            var x, y, shade = '#1a0a12'
+            function p(x, y, w, h, c) { r(x, y, w, h, lit ? c : shade) }
+            // dirt with grass on top, crumbs falling off under it
+            for (y = 0; y < 36; y += 3) for (x = 0; x < 48; x += 3) p(26 + x, 44 + y, 3, 3, y < 6 ? ['#5c9a3a', '#4c8430', '#6bb046'][Math.floor(rnd(x, y) * 3)] : y < 9 && rnd(x, 5) > 0.45 ? '#4c8430' : ['#6b4a30', '#5a3d27', '#7a5638', '#4d3320'][Math.floor(rnd(x, y) * 4)])
+            for (y = 9; y < 36; y += 3) p(26, 44 + y, 3, 3, '#38241a')
+            p(26, 44, 48, 1, '#8fd05e')
+            for (x = 0; x < 9; x++) p(29 + x * 5, 82 + Math.floor(rnd(x, 8) * 12), 2, 2, '#4d3320')
+            // the player, looking the wrong way
+            p(47, 18, 9, 9, '#5a3a26'); p(51, 21, 5, 6, '#d9a47c'); p(54, 23, 1, 2, '#20151c'); p(46, 27, 11, 9, '#7d2f38'); p(56, 28, 6, 3, '#d9a47c'); p(47, 36, 4, 8, '#2c3350'); p(52, 36, 4, 8, '#2c3350')
+            // a torch in hand
+            p(61, 25, 2, 7, '#8a5a32'); p(60, 21, 4, 4, '#ffd36b'); p(61, 20, 2, 2, '#fff3c4')
+            // a pale hand over the edge behind them, and what it belongs to
+            for (x = 0; x < 4; x++) { p(27 + x * 4, 40, 2, 8, '#d8cfc4'); p(27 + x * 4, 47, 2, 2, '#6e2a26') }
+            p(26, 38, 15, 4, '#cbc1b6'); p(20, 40, 7, 4, '#b8ada3'); p(18, 43, 5, 22, '#a79c94'); p(10, 52, 13, 13, '#d8cfc4'); p(12, 56, 4, 4, '#120608'); p(18, 56, 4, 4, '#120608'); p(13, 57, 1, 1, '#ff4a3c'); p(19, 57, 1, 1, '#ff4a3c'); p(13, 62, 8, 2, '#3a0d10')
+            p(12, 65, 9, 14, '#9b918a')
+          }
+        }
+        px(isle, 'land', 90, 96, block(false))
+        px(isle, 'blk', 90, 96, block(true))
+        return scene
+      }
       document.getElementById('boot').insertBefore(window.__scene(), document.getElementById('boot').firstChild)
     </script>
     <script>
       // a tip while it loads, and the bar creeping on until the game takes it over (src/boot.ts)
       ;(function () {
+        var b0 = document.querySelector('#boot h1')
         var tips = [
           'Tip: your island is yours alone: nobody else can break what you build',
           'Tip: your island comes with you: it is there again in whichever map you join',
@@ -333,6 +449,16 @@
           'Tip: Invite Friends in the pause menu brings your friends into your server',
           'Tip: lamps and lanterns light up your island at night'
         ]
+        if (document.documentElement.className === 'horror') tips = [
+          'Tip: your block never runs out. Break it and the next one is there',
+          'Tip: light every edge before night: they climb where it is dark',
+          'Tip: a fence along the edge and nobody can drag you over it',
+          'Tip: dragged by the leg? Hit it or shoot it until it lets go',
+          'Tip: a friend is dragged away? Hit what holds them',
+          'Tip: it stands still while you look at it. Do not look away',
+          'Tip: feed two animals of a kind and there will be a third'
+        ]
+        else b0.textContent = document.title
         var b = document.getElementById('boot')
         b.querySelector('.tip').textContent = tips[Math.floor(Math.random() * tips.length)]
         var bar = b.querySelector('.bar > div'), w = 4
@@ -346,7 +472,7 @@
           clearInterval(window.__bootTimer)
           var gone = [b.querySelector('.bar'), b.querySelector('.tip')]
           for (var i = 0; i < gone.length; i++) if (gone[i]) gone[i].parentNode.removeChild(gone[i])
-          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run Build Your Pixel Island.'
+          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run ' + document.title + '.'
           var help = why === 'webgl'
             ? ['Turn on hardware acceleration in the browser settings', 'Update the browser (Chrome, Edge, Safari or Firefox)', 'Close other tabs and apps, then reload', 'Or try another browser or device']
             : ['Update the browser to its newest version', 'Or open the game in Chrome, Edge, Safari or Firefox', 'On a phone or tablet: update the system (iOS 15 or newer, a recent Android)']
@@ -367,7 +493,7 @@
       })()
     </script>
     <script type="module" src="./src/main.ts"></script>
-    <!-- the pause menu (Esc). There is no title page: the game opens in a server (src/ui/index.ts) -->
+    <!-- the pause menu (Esc). The title page: src/horror/menu.ts (the pixel islands have none: they open in a server, src/ui/index.ts) -->
     <div class="menu hidden">
       <div class="menu-title">PAUSED</div>
       <div id="menu-room" class="menu-room"></div>

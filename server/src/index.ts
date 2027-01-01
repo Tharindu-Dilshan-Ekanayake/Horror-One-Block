@@ -5,6 +5,7 @@ import {
   createRouter,
   createEndpoint
 } from 'colyseus'
+import { LobbyRoom } from './rooms/LobbyRoom.ts'
 import { WorldRoom } from './rooms/WorldRoom.ts'
 import { menuEndpoints } from './api/menu.ts'
 import { statsEndpoints } from './api/stats.ts'
@@ -79,7 +80,9 @@ const webhook = createEndpoint(
 const server = defineServer({
   rooms: {
     // 1 world = 1 room: joinOrCreate({ worldId }) joins that world's live room or opens it
-    world: defineRoom(WorldRoom).filterBy(['worldId'])
+    world: defineRoom(WorldRoom).filterBy(['worldId']),
+    // the One Block horror's lobby: any with a free place, else one more
+    lobby: defineRoom(LobbyRoom)
   },
   // the multiplayer menu (My Worlds, Browse, rename, pin, Join Friend) reads the shared store over HTTP
   // GET /api/stats answers only when STATS_KEY is set (load tests)

@@ -1,6 +1,10 @@
 import * as THREE from 'three'
 import type { TradeView } from '../../../server/src/sim/session.ts'
 import type { RaidInfo } from '../../../server/src/sim/mobs.ts'
+import type { LuckyKind } from '../../../server/src/sim/content/data/guns.ts'
+import type { GearView } from '../../../server/src/sim/gear.ts'
+import type { ModView } from '../../../server/src/sim/content/data/modifiers.ts'
+import type { Grab } from '../../../server/src/sim/horror.ts'
 import type { Room } from '@colyseus/sdk'
 import type { ChatLine } from '../../../server/src/sim/chat.ts'
 import type { IslandView, IsleList, IsleNews } from '../../../server/src/sim/oneblock.ts'
@@ -86,7 +90,7 @@ export type Welcome = {
  * which multiplayer world to join: a permanent id (W01...) (with an invite code's secret), or a new one.
  * visit: a visit while waiting for another world (the world played last stays the same).
  */
-export type WorldTarget = { worldId?: string; create?: boolean; publicName?: string; invite?: string; visit?: boolean; private?: boolean; mode?: GameMode; difficulty?: Difficulty }
+export type WorldTarget = { worldId?: string; create?: boolean; publicName?: string; invite?: string; visit?: boolean; private?: boolean; mode?: GameMode; difficulty?: Difficulty; /** One Block: the new world waits for this many players */ party?: number }
 
 const LAST_WORLD_KEY = 'mc-last-world'
 /** a room in the matchmaker's directory */
@@ -145,6 +149,12 @@ export const defaultWorld = () => {
 
 /** the open chest as the server sees it (sent with every inventory answer while it is open) */
 export type ChestView = { key: string; slots: unknown[] | null }
+/** One Block: a party as everyone in it sees it (mine: the player may press START) */
+export type PartyInfo = { size: number; started: boolean; host: string; mine: boolean; names: string[] }
+/** One Block: a player's block and whose it is */
+export type BlockLabel = { x: number; y: number; z: number; name: string; mine: boolean }
+/** a furnace's slots and how far it is (room state FurnaceState) */
+export type FurnaceView = { inId: string; inCount: number; fuelId: string; fuelCount: number; outId: string; outCount: number; burn: number; burnMax: number; cook: number }
 /** a player on the map (creative: everyone in the world): session id, name, place */
 export type MapPlayer = { id: string; n: string; x: number; z: number }
 
@@ -239,6 +249,12 @@ export default class Network {
   /** Boxity events: what the live events set (sent on joining and on every change) */
   onKnobs?: (m: unknown) => void
   onRaid?: (info: RaidInfo | null) => void
+  /** the horror: a monster took hold of the player, was struck, they get free or are pulled off (server sim/horror.ts) */
+  onGrab?: (g: Grab) => void
+  /** One Block: who is in, how many the party is for, whether it has begun (host: whose START it is) */
+  onParty?: (p: PartyInfo) => void
+  /** One Block: whose block is where */
+  onBlocks?: (list: BlockLabel[]) => void
   /** content phase 11: on a cart (its id) or off it (null); a boat: with where it is (x, y, z, heading); a cart's chest / funnel opened */
   onRide?: (mobId: number | null, boat?: number[]) => void
   /** everyone in the server, for the Visit panel (the answer to askVisits) */
@@ -250,10 +266,22 @@ export default class Network {
   onExplosion?: (x: number, y: number, z: number, blocks: number[]) => void
   onPickup?: (item: string, count: number) => void
   /** t = flight seconds (a player's arrow, which arcs) */
+  /** a gun went off: whose, which, from where (f), each bullet's end (e: flat x y z), what was hit (h: flat creature, damage, head) */
+  onShot?: (m: { by: string; gun: string; f: number[]; e: number[]; h: number[] }) => void
+  /** a lucky block opened: its kind, and what was in it */
+  /** the airdrops and turrets of the world */
+  onGear?: (view: GearView) => void
+  /** the horror's modifiers: three to choose from, or the one that holds */
+  onMods?: (view: ModView) => void
+  onLucky?: (kind: LuckyKind | 'airdrop' | 'balloon' | 'morning', items: { id: string; count: number }[]) => void
+  /** the kit / the bag from the lobby are in */
+  onBrought?: (kit: boolean, bag: boolean) => void
   onArrow?: (fx: number, fy: number, fz: number, tx: number, ty: number, tz: number, t?: number) => void
 
   /** the server's copy of our inventory, with the last message it applied */
   onInvState?: (seq: number, inv: InvSnapshot, chest?: ChestView) => void
+  /** all up to this message went as this page has it already (a gun's shots) */
+  onInvOk?: (seq: number) => void
   /** an open chest changed (another player) or closed (slots null) */
   onChest?: (key: string, slots: unknown[] | null) => void
   /** the server's answer to 'sleep' */
@@ -336,7 +364,7 @@ export default class Network {
       ...(this.guestKey ? { guestKey: this.guestKey } : {}),
       equipped: boxity.getEquipped(),
       proportions: boxity.getProportions(),
-      ...(t.create ? { createWorld: true, publicName: t.publicName, ...(t.private ? { privateWorld: true } : {}), ...(t.mode && t.mode !== 'survival' ? { mode: t.mode } : {}), ...((t.mode ?? 'survival') === 'survival' && t.difficulty === 'peaceful' ? { difficulty: 'peaceful' } : {}) } : { worldId: t.worldId || defaultWorld(), ...(t.invite ? { invite: t.invite } : {}) }),
+      ...(t.create ? { createWorld: true, publicName: t.publicName, ...(t.private ? { privateWorld: true } : {}), ...(t.mode && t.mode !== 'survival' ? { mode: t.mode } : {}), ...(t.party ? { party: t.party } : {}), ...((t.mode ?? 'survival') === 'survival' && t.difficulty === 'peaceful' ? { difficulty: 'peaceful' } : {}) } : { worldId: t.worldId || defaultWorld(), ...(t.invite ? { invite: t.invite } : {}) }),
       ...(t.visit ? { visit: true } : {}),
       // (where the player's island is on screen already: there in the room too, if that place is free)
       ...(this.plot >= 0 ? { plot: this.plot } : {})
@@ -512,6 +540,15 @@ export default class Network {
     }
   }
 
+  /** a room that is no world (the lobby's), beside the one played in: any with a free place */
+  joinRoom = async (name: string, more: object): Promise<Room> => {
+    await boxity.ready
+    const sdk = boxity.sdk
+    const url = HOSTING_ID && sdk ? (await sdk.net.resolveEndpoint(HOSTING_ID)).endpoint : localServerUrl()
+    const who = { token: boxity.getToken() ?? undefined, guestName: boxity.getGuest()?.username || boxity.guestName(), equipped: boxity.getEquipped(), proportions: boxity.getProportions() }
+    return new (await colyseusClient())(url).joinOrCreate(name, { ...who, ...more })
+  }
+
   /** single player: into the map its worker runs (solo/), as into a room, with no server at all */
   joinSolo = async (room: Room): Promise<WorldSnapshot> => {
     const run = ++this.run
@@ -521,7 +558,7 @@ export default class Network {
     const welcome = this.waitWelcome()
     await this.attach(room, null, run)
     const s = room.state
-    return { seed: s.seed, gen: s.gen, time: s.time, mode: 'creative', difficulty: 'normal', welcome: await welcome }
+    return { seed: s.seed, gen: s.gen, time: s.time, mode: s.mode === 2 ? 'oneblock' : 'creative', difficulty: 'normal', welcome: await welcome }
   }
 
   /** resolves with the server's welcome (or null after 4 s) */
@@ -593,6 +630,9 @@ export default class Network {
     room.onMessage('knobs', (m: unknown) => this.onKnobs?.(m))
     room.onMessage('raid', (m: RaidInfo | null) => this.onRaid?.(m))
     room.onMessage('ride', (m: { mobId: number | null; boat?: number[] }) => this.onRide?.(m?.mobId ?? null, m?.boat))
+    room.onMessage('grab', (m: Grab) => m && this.onGrab?.(m))
+    room.onMessage('party', (m: Omit<PartyInfo, 'mine'>) => m && Array.isArray(m.names) && this.onParty?.({ ...m, mine: m.host === room.sessionId }))
+    room.onMessage('blocks', (m: (Omit<BlockLabel, 'mine'> & { id: string })[]) => Array.isArray(m) && this.onBlocks?.(m.map(b => ({ x: b.x, y: b.y, z: b.z, name: b.name, mine: b.id === room.sessionId }))))
     room.onMessage('visits', (m: VisitRow[]) => Array.isArray(m) && this.onVisits?.(m))
     room.onMessage('boss', (m: { name: string; left: number } | null) => this.onBoss?.(m))
     room.onMessage('cart_open', (m: { key: string; size: number; slots: unknown[] }) => this.onCartOpen?.(m.key, m.size, m.slots))
@@ -604,6 +644,7 @@ export default class Network {
       cb()
     })
     room.onMessage('inv_state', (m: { seq: number; inv: InvSnapshot; chest?: ChestView }) => this.onInvState?.(m.seq, m.inv, m.chest))
+    room.onMessage('inv_ok', (m: { seq: number }) => this.onInvOk?.(m.seq))
     room.onMessage('sleep_result', (m: { check: 'ok' | 'day' | 'monsters' | 'far' }) => this.onSleepResult?.(m.check))
     room.onMessage('sleepers', (m: { n: number; total: number }) => this.onSleepers?.(m.n, m.total))
     room.onMessage('morning', () => this.onMorning?.())
@@ -638,6 +679,14 @@ export default class Network {
       }
     })
     room.onMessage('pickup', (m: { item: string; count: number }) => this.onPickup?.(m.item, m.count))
+    room.onMessage('shot', (m: { by: string; gun: string; f: number[]; e: number[]; h: number[] }) => this.onShot?.(m))
+    room.onMessage('gear', (m: GearView) => this.onGear?.(m))
+    room.onMessage('mods', (m: ModView) => {
+      this.mods = m
+      this.onMods?.(m)
+    })
+    room.onMessage('lucky', (m: { kind: LuckyKind | 'airdrop' | 'balloon' | 'morning'; items: { id: string; count: number }[] }) => this.onLucky?.(m.kind, m.items))
+    room.onMessage('brought', (m: { kit: boolean; bag: boolean }) => this.onBrought?.(m.kit, m.bag))
     room.onMessage('arrow', (m: { fx: number; fy: number; fz: number; tx: number; ty: number; tz: number; t?: number }) =>
       this.onArrow?.(m.fx, m.fy, m.fz, m.tx, m.ty, m.tz, m.t)
     )
@@ -872,6 +921,27 @@ export default class Network {
     this.room?.send('ride', { push })
   }
 
+  /** the horror: the modifier this player would like (0..2), and what the world last said of them */
+  sendMod = (i: number) => {
+    this.room?.send('mod', { i })
+  }
+  mods: ModView | null = null
+  /** One Block: the party begins without the rest */
+  sendPartyStart = () => {
+    this.room?.send('party_start', {})
+  }
+  /** One Block: the block goes to phase `s` (reached before); fetched back from the void */
+  sendIsleTravel = (s: number) => {
+    this.room?.send('isle_travel', { s })
+  }
+  sendIsleRecover = () => {
+    this.room?.send('isle_recover', {})
+  }
+  /** a furnace as the world has it now (null: none there) */
+  furnaceAt(key: string): FurnaceView | null {
+    return (this.room?.state as { furnaces?: Map<string, FurnaceView> } | undefined)?.furnaces?.get(key) ?? null
+  }
+
   /** content phase 10: make one trade with a townsperson */
   sendTrade = (seq: number, mobId: number, index: number) => {
     this.room?.send('trade', { seq, mobId, index })
@@ -904,6 +974,20 @@ export default class Network {
   }
 
   /** throw the held splash potion */
+  sendFire = (seq: number, dx: number, dy: number, dz: number, aim: boolean) => {
+    this.room?.send('fire', { seq, dx, dy, dz, aim })
+  }
+  sendReload = (seq: number) => {
+    this.room?.send('reload', { seq })
+  }
+  /** use up the held lucky block, flare or build kit (from the cell of one's feet, facing d) */
+  sendOpen = (seq: number, at?: { x: number; y: number; z: number; d: number }) => {
+    this.room?.send('open', { seq, ...at })
+  }
+  /** the kit (its level) and the bag from the lobby */
+  sendBring = (kit: string, lv: number, bag: [string, number][]) => {
+    this.room?.send('bring', { kit, lv, bag })
+  }
   sendThrow = (seq: number, dx: number, dy: number, dz: number) => {
     this.room?.send('throw', { seq, dx, dy, dz })
   }

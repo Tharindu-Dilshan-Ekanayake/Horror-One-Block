@@ -73,3 +73,57 @@ export const fillRoom = async (port, secrets) => {
   }
   return { worldId, leave: () => Promise.all(rooms.map(r => r.leave().catch(() => undefined))) }
 }
+
+/** a One Block Horror party of `n` with the browser's place free: { code (for ?join=), leave() } */
+export const fillParty = async (port, n) => {
+  const rooms = []
+  let worldId = ''
+  let code = ''
+  let invite = ''
+  for (let i = 0; i < n - 1; i++) {
+    const client = new Client(`ws://127.0.0.1:${port}`)
+    const guestKey = randomBytes(24).toString('base64url')
+    const room = worldId
+      ? await client.joinOrCreate('world', { guestKey, worldId, ...(invite ? { invite } : {}) })
+      : await client.create('world', { guestKey, createWorld: true, publicName: 'Perf Party', mode: 'oneblock', privateWorld: true, party: n })
+    room.onMessage('*', () => {})
+    const welcome = await new Promise((res, rej) => {
+      setTimeout(() => rej(new Error('a bot got no welcome')), 10_000)
+      room.onMessage('welcome', res)
+      room.send('hello', {})
+    })
+    if (!worldId) {
+      worldId = welcome.world
+      // (the whole code: W02-PB3)
+      code = welcome.invite
+      invite = code.split('-')[1]
+    }
+    rooms.push(room)
+  }
+  return { code, leave: () => Promise.all(rooms.map(r => r.leave().catch(() => undefined))) }
+}
+
+/** the One Block horror's lobby with n players walking about in it (ten steps a second each): { leave() } */
+export const fillLobby = async (port, n) => {
+  const rooms = []
+  for (let i = 0; i < n; i++) {
+    const room = await new Client(`ws://127.0.0.1:${port}`).joinOrCreate('lobby', { guestName: `Bot ${i + 1}`, equipped: {}, proportions: {}, nights: i })
+    room.onMessage('*', () => {})
+    rooms.push(room)
+  }
+  let t = 0
+  const walk = setInterval(() => {
+    t += 0.1
+    rooms.forEach((r, i) => {
+      const a = t * 0.5 + (i / n) * Math.PI * 2
+      const far = 4 + (i % 3) * 2.5
+      r.send('move', { x: Math.cos(a) * far, y: 65.62, z: 2 + Math.sin(a) * far, ry: -a, rx: 0, f: 0 })
+    })
+  }, 100)
+  return {
+    leave: async () => {
+      clearInterval(walk)
+      await Promise.all(rooms.map(r => r.leave().catch(() => {})))
+    }
+  }
+}

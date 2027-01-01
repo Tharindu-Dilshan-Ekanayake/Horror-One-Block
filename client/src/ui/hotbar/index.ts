@@ -3,16 +3,25 @@ import { TRIM_MATERIALS } from '../../../../server/src/sim/content/data/drift.ts
 import { actionsOfEvent, keyName, keybinds, type Action } from '../../keybinds'
 import { getItem } from '../../items'
 import { durabilityOf } from '../../../../server/src/sim/items.ts'
-import { isMobile } from '../../utils'
+import { gunOf } from '../../../../server/src/sim/guns.ts'
+import { isMobile, setText } from '../../utils'
 import { ENCHANT_REGISTRY } from '../../../../server/src/sim/content/index.ts'
 import { enchName } from '../../../../server/src/sim/enchant.ts'
 import { tips, type TipLine } from '../tooltip'
+import { KIT_WORDS } from '../../../../server/src/sim/content/data/gear.ts'
 
 type SlotStack = { id: string; count: number; damage?: number; ench?: Record<string, number>; name?: string; trim?: string }
 
 /** a line on what an item does, for the few that need saying */
 const ABOUT: Record<string, string> = {
   thirsty_moss: 'Put it by water you poured: it drinks it up (not the sea)',
+  turret: 'Shoots monsters by itself. Use it with ammo in your bag to fill it',
+  flare: 'Use it: an airdrop comes down near you',
+  kit_floor: KIT_WORDS.kit_floor,
+  kit_bridge: KIT_WORDS.kit_bridge,
+  kit_fence: KIT_WORDS.kit_fence,
+  kit_shelter: KIT_WORDS.kit_shelter,
+  kit_tower: KIT_WORDS.kit_tower,
   soaked_moss: 'Squeeze it into a bucket, or dry it by a fire or in a furnace'
 }
 
@@ -69,10 +78,13 @@ export const renderSlot = (el: HTMLElement, stack: SlotStack | null) => {
   }
   img.style.display = 'block'
   if (img.src !== def.icon) img.src = def.icon
-  count.textContent = stack.count > 1 ? String(stack.count) : ''
+  // (in place, and only when it changed: setText)
+  const many = stack.count > 1 ? String(stack.count) : ''
+  setText(count, many)
   // the tooltip box shows the name (no native title on top of it)
-  el.title = ''
-  el.setAttribute('aria-label', stack.name ?? def.name)
+  if (el.title) el.title = ''
+  const label = stack.name ?? def.name
+  if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label)
   tips.set(el, tipFor(stack, def.name))
   el.classList.toggle('glint', !!stack.ench && Object.keys(stack.ench).length > 0)
   // a trimmed piece shows its trim's colour in a corner
@@ -84,11 +96,20 @@ export const renderSlot = (el: HTMLElement, stack: SlotStack | null) => {
     const left = 1 - stack.damage / dur
     bar.style.display = 'block'
     const fill = bar.firstElementChild as HTMLElement
-    fill.style.width = `${Math.max(0, left) * 100}%`
+    // (scaled, not made narrower: a new width has the page laid out again, with every few shots of a gun)
+    fill.style.transform = `scaleX(${Math.max(0, left).toFixed(3)})`
     fill.style.background = left > 0.5 ? '#3fe03f' : left > 0.25 ? '#e0c03f' : '#e04040'
   } else {
     bar.style.display = 'none'
   }
+}
+
+/** all of a stack that its slot shows (a gun's bar in tenths: its rounds stand in their own box, gunHud.ts) */
+const slotKey = (s: SlotStack) => {
+  if (s.ench || s.name || s.trim) return JSON.stringify(s)
+  const dur = durabilityOf(s.id)
+  const worn = s.damage ?? 0
+  return dur > 0 ? `${s.id}|${s.count}|${worn && gunOf(s.id) ? Math.ceil((worn / dur) * 10) : worn}` : `${s.id}|${s.count}`
 }
 
 /** a key's short name for a corner of a box ('' when unbound) */
@@ -177,20 +198,20 @@ export default class Hotbar {
   /** keys and wheel only act while playing (pointer locked, or mobile) */
   active = () => isMobile || !!document.pointerLockElement
 
-  /** what each slot shows (its stack as JSON, its icon): only a slot whose item changed is drawn again */
-  private shown: { json: string; icon: string }[] = []
+  /** what each slot shows (its stack in words, its icon): only a slot whose item changed is drawn again */
+  private shown: { key: string; icon: string }[] = []
 
   render = () => {
     for (let i = 0; i < HOTBAR_SIZE; i++) {
       // (every pickup changes the inventory: drawing all nine slots again each time set their styles and
       // texts anew, a slow phone's style and layout work with every block mined)
       const stack = this.inventory.slots[i]
-      const json = stack ? JSON.stringify(stack) : ''
+      const key = stack ? slotKey(stack) : ''
       const icon = (stack && getItem(stack.id)?.icon) || ''
       const was = this.shown[i]
-      if (!was || was.json !== json || was.icon !== icon) {
+      if (!was || was.key !== key || was.icon !== icon) {
         renderSlot(this.items[i], stack)
-        this.shown[i] = { json, icon }
+        this.shown[i] = { key, icon }
       }
       this.items[i].classList.toggle('selected', i === this.inventory.selected)
     }

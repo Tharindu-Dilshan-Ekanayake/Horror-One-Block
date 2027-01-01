@@ -29,12 +29,27 @@ export default class ContainerScreen {
     // its own layout class, else the space's (backpack / chest)
     this.root.className = `inv-screen container-screen ${opts.cls ?? `${opts.space === 'pack' ? 'backpack' : opts.space}-screen`} hidden`
     this.root.innerHTML = `
-      <div class="inv-title"></div>
+      <div class="inv-title inv-bar"><span></span></div>
       <div class="inv-grid pack-grid"></div>
-      <div class="inv-title">Inventory</div>
+      <div class="inv-title inv-bar"><span>Inventory</span></div>
       <div class="inv-grid main-grid"></div>
       <div class="inv-grid hotbar-grid"></div>`
-    this.titleEl = this.root.querySelector('.inv-title') as HTMLElement
+    const [top, own] = Array.from(this.root.querySelectorAll<HTMLElement>('.inv-bar'))
+    this.titleEl = top.firstElementChild as HTMLElement
+    const button = (bar: HTMLElement, text: string, op: InvOp) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'inv-btn'
+      b.textContent = text
+      b.addEventListener('click', () => ops(op))
+      bar.append(b)
+    }
+    // (a machine's slots have their own places)
+    if (opts.space === 'chest' && !opts.cls) {
+      button(top, 'Sort', { op: 'sort', space: 'chest' })
+      button(top, 'Take All', { op: 'takeAll' })
+    }
+    button(own, 'Sort', { op: 'sort', space: 'inv' })
     document.body.appendChild(this.root)
     this.cursorEl.className = 'item cursor-stack hidden'
     document.body.appendChild(this.cursorEl)

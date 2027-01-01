@@ -30,6 +30,8 @@ import { DRIFT_BLOCKS } from './drift.ts'
 import { DECOR_BLOCKS, MODERN_BLOCKS } from './decor.ts'
 import { AUTUMN_BLOCKS } from './autumn.ts'
 import { SKY_BLOCKS } from './skylands.ts'
+import { GUN_BLOCKS } from './guns.ts'
+import { GEAR_BLOCKS } from './gear.ts'
 import { CITY_BLOCKS } from './city.ts'
 import { PAINT_BLOCKS } from './paint.ts'
 import { NEW_BLOCKS } from './modern.ts'
@@ -187,6 +189,8 @@ export const BLOCKS: BlockData[] = [
   // players' asks (2026-12): autumn crowns, the Skylands (data/autumn.ts, data/skylands.ts)
   ...AUTUMN_BLOCKS,
   ...SKY_BLOCKS,
+  ...GUN_BLOCKS,
+  ...GEAR_BLOCKS,
   // the modern world (2026-12-16): roads, city things, a home's things, parks, cars (data/city.ts)
   ...CITY_BLOCKS,
   ...PAINT_BLOCKS,

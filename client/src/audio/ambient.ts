@@ -71,6 +71,63 @@ export class Ambient {
     this.setWind(place === 'cave')
   }
 
+  /** the horror's drone: two low strings that beat against each other and a hollow wind, louder with the fear */
+  private drone: { nodes: AudioScheduledSourceNode[]; low: GainNode; air: GainNode; filter: BiquadFilterNode } | null = null
+  private dread = -1
+  setDread(v: number) {
+    const ctx = this.ctx
+    const now = ctx.currentTime
+    this.dread = v
+    if (v >= 0 && !this.drone) {
+      const low = ctx.createGain()
+      const air = ctx.createGain()
+      low.gain.value = air.gain.value = 0
+      const filter = ctx.createBiquadFilter()
+      filter.type = 'lowpass'
+      filter.frequency.value = 160
+      const nodes: AudioScheduledSourceNode[] = []
+      for (const f of [41.2, 43.4, 61.9]) {
+        const o = ctx.createOscillator()
+        o.type = 'sawtooth'
+        o.frequency.value = f
+        o.connect(filter)
+        o.start()
+        nodes.push(o)
+      }
+      const wind = ctx.createBufferSource()
+      wind.buffer = this.noise
+      wind.loop = true
+      const band = ctx.createBiquadFilter()
+      band.type = 'bandpass'
+      band.frequency.value = 520
+      band.Q.value = 5
+      // (the wind wanders up and down)
+      const sway = ctx.createOscillator()
+      const deep = ctx.createGain()
+      sway.frequency.value = 0.07
+      deep.gain.value = 210
+      sway.connect(deep).connect(band.frequency)
+      sway.start()
+      wind.connect(band).connect(air).connect(this.out)
+      wind.start()
+      nodes.push(wind, sway)
+      filter.connect(low).connect(this.out)
+      this.drone = { nodes, low, air, filter }
+    }
+    const d = this.drone
+    if (!d) return
+    if (v < 0) {
+      this.drone = null
+      d.low.gain.setTargetAtTime(0, now, 0.5)
+      d.air.gain.setTargetAtTime(0, now, 0.5)
+      for (const n of d.nodes) n.stop(now + 3)
+      return
+    }
+    d.low.gain.setTargetAtTime(0.012 + 0.09 * v, now, 1.5)
+    d.air.gain.setTargetAtTime(0.03 + 0.09 * v, now, 1.5)
+    d.filter.frequency.setTargetAtTime(110 + 210 * v, now, 1.5)
+  }
+
   private tick() {
     const t = this.ctx.currentTime + 0.05
     const r = Math.random()
@@ -82,7 +139,8 @@ export class Ambient {
       return
     }
     // out of doors: birds as often as it is light, crickets as often as it is dark (both at twilight)
-    const outdoors = this.place === 'day' || this.place === 'night'
+    // (a horror night has no crickets: only what is out there)
+    const outdoors = this.dread < 0.5 && (this.place === 'day' || this.place === 'night')
     if (outdoors && r < 0.22 * this.light) this.bird(t)
     else if (outdoors && r > 1 - 0.5 * (1 - this.light)) this.cricket(t)
     else if (this.place === 'cave' && r < 0.12) this.drip(t)

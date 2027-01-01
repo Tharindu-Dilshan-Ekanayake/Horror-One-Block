@@ -27,6 +27,7 @@ import { createEndpoint } from 'colyseus'
 import { deviceGuestKey, verifyGameTokenCached } from '../bloxity/auth.ts'
 import { DEFAULT_WORLD, getStore, newInviteCode, worldDifficultyOf, worldModeOf, WORLD_ID_RE, type PlayerWorldPatch, type WorldSummary } from '../persist/index.ts'
 import { GEN_ISLES, GEN_LATEST, GEN_VOID } from '../sim/worldgen.ts'
+import { ISLE_SLOTS } from '../sim/oneblock.ts'
 import { ROOM_SEATS } from '../sim/plots.ts'
 import { START_TIME } from '../sim/time.ts'
 import {
@@ -245,9 +246,9 @@ const oneBlockHome = async (store: MenuStore, keys: (string | null)[], hint: str
 /** Quick Play's pick: the busiest active world of `mode` with a free public seat and no queue, or { create: true } */
 const busiest = async (store: MenuStore, mode: ReturnType<typeof worldModeOf>, exclude: Set<string>) => {
   const now = Date.now()
-  // the pixel islands: ROOM_SEATS seats a room (an island each), none reserved
-  const seats = mode === 'plots' ? ROOM_SEATS : PUBLIC_SEATS
-  const max = mode === 'plots' ? ROOM_SEATS : MAX_ONLINE
+  // the pixel islands: ROOM_SEATS seats a room (an island each); One Block: ISLE_SLOTS (a block each); none reserved
+  const seats = mode === 'plots' ? ROOM_SEATS : mode === 'oneblock' ? ISLE_SLOTS : PUBLIC_SEATS
+  const max = mode === 'plots' ? ROOM_SEATS : mode === 'oneblock' ? ISLE_SLOTS : MAX_ONLINE
   // active worlds with a free public seat; a world with a queue is full for newcomers
   const open = (await store.activeWorlds(now - ACTIVE_MS, ACTIVE_SCAN)).filter(w => !w.private && w.mode === mode && !exclude.has(w.worldId) && w.online < seats)
   const queues = open.length ? await store.queueCounts(open.map(w => w.worldId), now) : new Map<string, number>()
@@ -278,7 +279,7 @@ const quickPlayOneBlock = createEndpoint('/api/quickplay/oneblock', { method: 'P
     const store = await getStore()
     const guest = deviceGuestKey(body.guestKey)
     const home = await oneBlockHome(store, [await maybeAccount(ctx as Ctx), guest && allow(guest) ? guest : null], typeof body.home === 'string' ? body.home : undefined, exclude)
-    if (home) return json(200, { maxOnline: MAX_ONLINE, publicSeats: PUBLIC_SEATS, ...publicWorld(home), home: true })
+    if (home) return json(200, { maxOnline: ISLE_SLOTS, publicSeats: ISLE_SLOTS, ...publicWorld(home), home: true })
     return json(200, await busiest(store, 'oneblock', exclude))
   } catch (e) {
     console.warn('[menu] One Block quick play failed:', (e as Error).message)

@@ -75,5 +75,16 @@ export const MOBS: MobData[] = [
   // a boat: a thing players put on the water and ride (sim/boats.ts); three hits break it back into its item
   { type: 35, xp: 0, name: 'Boat', hostile: false, health: 3, speed: 6, width: 1.4, height: 0.6, attack: 0, undead: false, loot: 'mobs/boat', ai: 'boat' },
   // content phase 12: the voidstalker, the Void Wyrm, the Ashen Revenant
-  ...DRIFT_MOBS
+  ...DRIFT_MOBS,
+  // ---- the One Block horror's own (sim/horror.ts sends them, by night)
+  // crawler: long pale arms; it climbs out of the dark over an edge of the island, and drags people back down with it
+  { type: 36, xp: 8, name: 'Pale Crawler', hostile: true, health: 26, speed: 3.5, width: 0.7, height: 1.9, attack: 5, undead: true, loot: 'mobs/crawler', ai: 'melee' },
+  // watcher: tall, thin, antlered; it stands far off and comes nearer whenever nobody looks at it
+  { type: 37, xp: 15, name: 'The Watcher', hostile: true, health: 70, speed: 5.2, width: 0.8, height: 3.6, attack: 8, undead: false, loot: 'mobs/watcher', ai: 'watcher' },
+  // shroud: a rag of the night that flies; it swoops, takes hold of somebody and carries them off the edge
+  { type: 38, xp: 8, name: 'Shroud', hostile: true, health: 24, speed: 5, width: 0.9, height: 1.8, attack: 4, undead: true, loot: 'mobs/shroud', ai: 'shroud' },
+  // mimic: a chest until somebody comes close
+  { type: 39, xp: 10, name: 'Mimic', hostile: true, health: 40, speed: 3.6, width: 0.9, height: 0.95, attack: 6, undead: false, loot: 'mobs/mimic', ai: 'mimic' },
+  // double: it looks like one of the players, comes over like a friend, and is not one
+  { type: 40, xp: 12, name: 'The Double', hostile: true, health: 46, speed: 4.6, width: 0.6, height: 1.85, attack: 6, undead: false, loot: 'mobs/double', ai: 'double' }
 ]

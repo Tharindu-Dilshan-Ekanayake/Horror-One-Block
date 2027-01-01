@@ -1,6 +1,6 @@
 # Build Your Pixel Island
 
-Build Your Pixel Island is a voxel building game for 6 players a server, each with an island of their own in one sea, built with Three.js + TypeScript, with multiplayer via [Colyseus](https://colyseus.io). It grew out of Builders Playground (its own hosting id is `build-your-pixel-island`: see Production); the sections below the islands describe what the two share, and name places of the older game (lobby, Build Ground, title page) where they tell its history.
+Build Your Pixel Island is a voxel building game for 6 players a server, each with an island of their own in one sea, built with Three.js + TypeScript, with multiplayer via [Colyseus](https://colyseus.io). It grew out of Builders Playground (its own hosting id is `horror-one-block`: see Production); the sections below the islands describe what the two share, and name places of the older game (lobby, Build Ground, title page) where they tell its history.
 
 ```
 client/   front end (Vite + Three.js + @colyseus/sdk)
@@ -20,12 +20,86 @@ npm run dev:server   # Colyseus server -> ws://localhost:2567
 npm run dev:client   # Vite dev server -> http://localhost:5173
 ```
 
-The game opens straight in a server, on the player's own island. Open a second tab or another device to see
+The game opens in One Block Horror's lobby. With `?isles` it opens straight in a server, on the player's own island. Open a second tab or another device to see
 another player on theirs.
 
 To play from another device on the same network, open `http://<your-PC-IP>:5173`
 (run the client with `npm --prefix client run dev -- --host`). Without a Boxity hosting
 id the client connects to `ws://<page host>:2567` (the local server above).
+
+## One Block Horror (2026-12-31)
+
+What the page opens with now. (`?isles` opens the building game of the sections below; an address with `?join=`
+goes to that room.) One block over the void: break it and another comes. Each phase brings its own blocks, animals and
+monsters, and the nights bring the rest.
+
+- **The lobby** (`server/src/sim/lobby.ts` the plaza and the pads' rules, `server/src/rooms/LobbyRoom.ts` up to 16 players,
+  `client/src/horror/lobby.ts` the page): a small plaza at dusk, seen from behind one's own avatar. Four PLAY pads: the
+  first on one chooses the party's size (1 to 5) and it leaves 3 s after the last seat is taken, or after 30 s; the
+  host's page makes the world and the others follow its code. Without a server the lobby still opens, for playing alone.
+  Its light is in the floor: nothing tall stands before the pads. `?menu` opens the plain menu instead (also what comes
+  when the lobby cannot load).
+- **The stalls** (`horror/shops.ts`, prices and kits in `content/data/kits.ts`): SHOP (goods, and four special guns: another one each day
+  for 40 % less), LUCKY BLOCKS (a roll), KIT SHOP, TROPHIES, FREE GUN (a pistol a day), MY WORLDS (saved worlds, a friend's code, Play With Anyone), and a daily gift. What is bought
+  goes along in a bag into the next new world. Crystals are earned by playing (monsters, phases, nights, blood moons, the
+  victory). **The purse is kept on the device** (`horror/wallet.ts`), so it is not proof against cheating.
+- **Kits**: 11, each with three levels. Level 2 and 3 are quests (chop logs, bring down monsters, live through nights in one game...),
+  counted in the browser (`wallet.task`); a level gives a better start and a perk that goes on all game (`horror.ts` `extra`, dawn gifts).
+- **Trophies** (`horror/trophies.ts`): 22, counted by `wallet.count`, each worth some crystals.
+- **Guns** (`content/data/guns.ts`, `sim/guns.ts`): pistol, SMG, shotgun, sniper, rifle, heavy gun, void ray, and the special ones:
+  flamethrower (sets alight), mining laser (digs from 12 blocks away), golden minigun, antimatter rifle (a blast). One ammo for all.
+  Heavy guns stand on a tripod while one sneaks: hardly any kick.
+  The page shows a shot at once, the server says what it hit. Fire with the attack button, aim with the use button, R (or
+  a tap on the rounds) reloads. A gun's shots are
+  answered with a number (`inv_ok`), not the whole bag.
+- **Lucky blocks** (survival, armor, gun, void, secret) come out of the one block, about one in seventeen, half of them
+  with a gun (`foundKind`); the first of a world is its twelfth block and always holds one. The stall sells them too, at its own odds.
+- **Shooting range** (`client/src/horror/range.ts`, its booth and rows in `sim/lobby.ts`): south of where one comes in to the lobby,
+  or by the RANGE button. Any of eight guns for 30 s at targets worth 50, 100 and 200, through one's own eyes; all on this
+  device (`GameWorld.gallery` takes the shots, no server). 100 points are a crystal, 30 a day at most.
+- **Airdrops** (`sim/gear.ts`): the first after a minute, then one about every two and a half; a balloon lets a crate down near
+  the player, an arrow on the screen says where. A flare calls one. What is in it grows with the days (`AIRDROP_LOOT`).
+- **Gun balloons** (`sim/gear.ts` `float`): after 100 s, then about every three and a half minutes, a balloon with a gun under it hangs near
+  a player for two minutes. Jump up to the gun, or shoot the balloon.
+- **Modifiers** (`content/data/modifiers.ts`, `sim/horror.ts` `openVote`, `horror/mods.ts`): each morning three to choose from (key L or the button); the one with
+  most votes holds until the next morning: double drops, quiet night, moon jump, the horde (twice the monsters and crystals)...
+- **Turrets** (`sim/gear.ts`, drawn by `horror/gear.ts`): shoot at monsters within 18 blocks by themselves. 40 rounds come with one, 120 fit;
+  use it with ammo in the hand to fill it. 12 a world at most.
+- **Made easy** (the user: getting blocks, crafting and building were too hard): a new player starts with a Floor Kit, a pickaxe, torches and bread; the one block
+  always gives something whatever is in the hand, and building blocks twice; digging is 1.8 times as fast (`HORROR_QUICK`);
+  what one carries is kept in death. The bag crafts with one tap (`sim/quick.ts`, `horror/quick.ts`: BUILD, TOOLS, FIGHT, FOOD; parts are made and ore is
+  smelted on the way, no table or furnace needed). SORT tidies the bag and chests, TAKE ALL empties a chest. **Build kits** (`sim/buildkits.ts`: floor, bridge, fence, shelter, tower) are put up whole
+  with one press, green lines show where.
+- **Alone or together** (`client/src/horror/menu.ts`): Play Alone lists the worlds on this device (rules in a
+  worker of the page, saved there); Play With Friends makes a party of 2 to 5. A party waits on a red bar until
+  everyone is in (code, link), then all start at once, each with a block of their own beside the others'. The rules are
+  the same in both. Play With Anyone joins an open world.
+- **The block** (`server/src/sim/content/data/oneblock.ts`): eleven phases, The Clearing to The Wyrm Wakes, each
+  with its blocks, chests, creatures and an end boss or gift.
+- **Days and nights** (`skyclock.ts`): 5 minutes of day, 3 of night; a bed sleeps through it (everybody in bed, no
+  monster near). Every fifth night is a blood moon, some others a frost moon.
+- **The horror** (`server/src/sim/horror.ts`): monsters climb over the edges, two long hands first (`client/src/mobs/arms.ts`: the
+  same hands close round the leg of whoever is taken), the Pale Crawler among them, the Watcher comes nearer whenever
+  nobody looks, the Shroud flies off with people, the Mimic is a chest. The Double (from night 2) looks like another
+  player, a name over it and all, walks up, then shows what it is. Some take a player by the
+  leg: down on the ground, pulled to the edge, over which it climbs first. Only blows and shots free them (two to four; on
+  touch a big HIT button that never misses). **A friend's blow counts for three**: the others see an alert with an arrow
+  to whoever is taken. Pulled off, the edge can be caught with one quick jump. Light keeps most of
+  them away; a fence or a wall on the edge keeps people on.
+- **What is not there** (`client/src/horror/haunts.ts`, its 13 sounds `client/src/audio/haunts.ts`): looks and sounds only, each
+  player their own, every half minute or so by night. Steps behind you, a breath, a scream or a music box far off, the torches bending
+  down, eyes that shut when looked at, and the Still One: behind you, gone once seen, nearer each time, the fourth time in your
+  face (Options > Accessibility > Jump Scares turns that off). A blood moon begins with a siren.
+- **Animals**: cow, pig, sheep, chicken, deer, horse, wolf, cat, from the block and on the meadow island. Two fed ones have
+  a young one (wheat; carrots for pigs, seeds for chickens, apples for deer); shears give wool, a bucket milk; chickens lay eggs and
+  thrown eggs may hatch. A bone tames a wolf (it fights for its owner), raw chicken a cat (boomers keep away), an apple a horse
+  (a saddle, then ride it).
+- **Water** does not spread here: poured, it stays in its one block and falls straight down one block wide (`narrow` in `water.ts`).
+- **Side islands** (`sideisles.ts`): meadow, grove, a trader's stall, graveyard, fort, temple; bridge over to them.
+- **What the page draws** (`client/src/horror/`, loaded with the first world): `play.ts` the HUD, `screens.ts` furnace and
+  trader, `skyline.ts` the ruins and the thing in the sky (2 draw calls), `haunts.ts` (at most 2).
+- **Tests**: `npm --prefix server run horrortest` (the rules alone, the lobby's too), `npm --prefix client run perftest -- --game horror`
+  (the lobby with eight players, the shooting range, turrets and airdrops, a gun fired among the monsters of a blood moon, a party of five...).
 
 ## The islands (2026-12-28)
 
@@ -2057,22 +2131,22 @@ npm run build   # client -> client/dist, server -> server/build
 npm start       # runs server/build/index.js
 ```
 
-The game ships to Boxity Legion (game id `build-your-pixel-island`) from GitHub Actions
+The game ships to Boxity Legion (game id `horror-one-block`) from GitHub Actions
 (`.github/workflows/deploy.yml`): `main` deploys the `prod` channel, `dev` the `dev` channel,
 each push to the live platform and (once `LEGION_DEPLOY_TOKEN_STAGE` exists) to stage.
 
 1. **Server image.** `server/Dockerfile` builds the game server (node 24 alpine, runs as
    the non-root `node` user, node is PID 1 so SIGTERM reaches it). The workflow pushes it to
-   `ghcr.io/<owner>/build-your-pixel-island-server:<channel>-<sha>`; make that package public once after
+   `ghcr.io/<owner>/horror-one-block-server:<channel>-<sha>`; make that package public once after
    the first push so Legion can pull it.
-2. **Deploy call.** A JSON `POST /v1/apps/build-your-pixel-island/deploy` with the channel, image,
+2. **Deploy call.** A JSON `POST /v1/apps/horror-one-block/deploy` with the channel, image,
    version (the commit) and `seatCap` 36 (a map takes 6 players, `ROOM_SEATS`; a pod runs six full
    maps: 40 players in 5 took 12 % of a fast core at most and 126 MB). The matchmaker fills a pod to 36
    players, then starts the next pod, and scales back to zero when everyone leaves.
 3. **Frontend.** `client/dist` is zipped (without source maps) and uploaded for the same
-   version. It is served at `https://build-your-pixel-island.play.bloxity.io` (prod) and
-   `https://build-your-pixel-island.dev.play.bloxity.io` (dev); the backend's HTTP API is
-   `https://build-your-pixel-island.host.bloxity.io` (dev: `build-your-pixel-island.dev.host.bloxity.io`; the
+   version. It is served at `https://horror-one-block.play.bloxity.io` (prod) and
+   `https://horror-one-block.dev.play.bloxity.io` (dev); the backend's HTTP API is
+   `https://horror-one-block.host.bloxity.io` (dev: `horror-one-block.dev.host.bloxity.io`; the
    page picks its own channel's: `hostedApi` in `client/src/network/api.ts`).
 
 Legion injects `PORT`, `MONGODB_URI`, `BLOXITY_GAME_ID` and the rest; `/health` answers at

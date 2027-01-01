@@ -41,6 +41,11 @@ const setHeartImages = () => {
   root.setProperty('--heart-gold-half', heartImage(GOLD, EMPTY, 5))
 }
 
+/** an element's class, written only when it changes (every write has the browser look at the page's styles again) */
+const setClass = (e: Element, name: string) => {
+  if (e.className !== name) e.className = name
+}
+
 /**
  * Survival HUD: hearts and hunger above the hotbar (armour above the hearts while any is worn), a red
  * hurt flash, and the death screen (centre of the screen; Boxity's banners sit at the edges).
@@ -108,6 +113,7 @@ export default class Hud {
     this.death.className = 'death hidden'
     this.death.innerHTML = `
       <h2>You died!</h2>
+      <p class="kept">You keep everything you carry</p>
       <button id="respawn" class="button" disabled>Respawn</button>`
     document.body.appendChild(this.death)
     this.respawnButton = this.death.querySelector('#respawn') as HTMLButtonElement
@@ -233,19 +239,19 @@ export default class Hud {
     const golds = this.gold.children
     for (let i = 0; i < 10; i++) {
       const v = ab - i * 2
-      golds[i].className = `heart ${v >= 2 ? 'full' : v >= 1 ? 'half' : 'gone'}`
+      setClass(golds[i], `heart ${v >= 2 ? 'full' : v >= 1 ? 'half' : 'gone'}`)
     }
     const hearts = this.hearts.children
     for (let i = 0; i < 10; i++) {
       const v = h - i * 2
-      hearts[i].className = `heart ${v >= 2 ? 'full' : v >= 1 ? 'half' : 'empty'}`
+      setClass(hearts[i], `heart ${v >= 2 ? 'full' : v >= 1 ? 'half' : 'empty'}`)
     }
     const food = this.survival.hunger
     const foods = this.hunger.children
     for (let i = 0; i < 10; i++) {
       // drawn right to left like Java
       const v = food - (9 - i) * 2
-      foods[i].className = `food ${v >= 2 ? 'full' : v >= 1 ? 'half' : 'empty'}`
+      setClass(foods[i], `food ${v >= 2 ? 'full' : v >= 1 ? 'half' : 'empty'}`)
     }
     this.hearts.classList.toggle('low', h <= 4 && h > 0)
   }

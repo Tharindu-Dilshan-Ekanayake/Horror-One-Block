@@ -53,7 +53,8 @@ export class WorldClock {
   time(nowMs: number) {
     const now = nowMs / 1000
     const dt = now - this.shownAt
-    if (dt <= 0) return this.shown
+    // (asked a dozen times a frame: worked out once)
+    if (dt <= 0.002) return this.shown
     this.shownAt = now
     const err = now + this.offset - (this.shown + dt)
     if (Math.abs(err) > BACK) {

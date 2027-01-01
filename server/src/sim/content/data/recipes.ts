@@ -17,6 +17,8 @@ import { CINDER_RECIPES } from './cinder.ts'
 import { CIRCUIT_RECIPES } from './circuits.ts'
 import { DRIFT_RECIPES } from './drift.ts'
 import { SKY_RECIPES } from './skylands.ts'
+import { GUN_RECIPES } from './guns.ts'
+import { GEAR_RECIPES } from './gear.ts'
 import { DECOR_RECIPES } from './decor.ts'
 import { brewingRecipes } from '../potion-templates.ts'
 
@@ -124,6 +126,8 @@ export const RECIPES: RecipeData[] = [
   ...SKY_RECIPES,
   ...DECOR_RECIPES,
   ...brewingRecipes(),
+  ...GUN_RECIPES,
+  ...GEAR_RECIPES,
   // content phase 6
   { id: 'shears', type: 'shaped', pattern: [' I', 'I '], key: { I: 'iron_ingot' }, result: { item: 'shears' }, category: 'tools' },
   // a saddle: a leather seat over an iron-ringed girth

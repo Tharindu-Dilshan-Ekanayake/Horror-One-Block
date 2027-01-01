@@ -19,7 +19,7 @@ import { ENCHANTS } from './data/enchants.ts'
 import { EFFECTS, POTION_TYPES } from './data/effects.ts'
 import { toolId, toolItems } from './templates.ts'
 import { BLOCK_LIMIT } from './ids.ts'
-import { ARMOR_SLOTS, CATEGORIES, type ItemEffect, type ArmorSlot, type BlockData, type Category, type Ingredient, type LootTable, type MobData, type RecipeData, type ToolTier, type ToolType } from './types.ts'
+import { ARMOR_SLOTS, CATEGORIES, type ItemEffect, type ArmorSlot, type BlockData, type Category, type Ingredient, type ItemData, type LootTable, type MobData, type RecipeData, type ToolTier, type ToolType } from './types.ts'
 
 export * from './ids.ts'
 export * from './types.ts'
@@ -65,7 +65,7 @@ export type Item = {
   /** uses before it breaks (tools, armour, bows, shields) */
   durability?: number
   armor?: ArmorInfo
-  use?: 'bow' | 'shield' | 'drink' | 'throw'
+  use?: ItemData['use']
   /** effects it gives when drunk, thrown or eaten */
   effects?: ItemEffect[]
   /** never in a player's hands (alembic state) */

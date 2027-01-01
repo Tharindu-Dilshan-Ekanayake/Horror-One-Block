@@ -315,6 +315,7 @@ body {
 }
 .item .durability > div {
   height: 100%;
+  transform-origin: 0 50%;
 }
 .item .icon {
   pointer-events: none;
@@ -404,6 +405,7 @@ body {
   margin: 0 0 30px;
   text-shadow: 3px 3px 0 #3f0000;
 }
+.death .kept { display: none; margin: 0 0 14px; color: #fff; font-size: 1.2rem; }
 .death .button:disabled {
   opacity: 0.6;
   cursor: default;
@@ -430,6 +432,16 @@ body {
   font-size: 1rem;
   margin: 4px 0 6px;
 }
+.inv-bar { display: flex; align-items: center; gap: 6px; }
+.inv-bar span { flex: 1; }
+.inv-btn { min-width: 64px; height: 30px; padding: 0 10px; font: inherit; font-size: 0.9rem; color: #2c2c2c; background: #a8a8a8; border: 2px solid; border-color: #fff #555 #555 #fff; cursor: pointer; }
+.inv-btn:hover { background: #d0d0d0; }
+/* the bag's close button for a mouse (touch has its own in the screen's corner: #tc-inv) */
+.inv-x { position: absolute; top: 8px; right: 10px; width: 32px; height: 32px; padding: 0; font: inherit; font-size: 1.05rem; line-height: 1; color: #fff; background: #c0392b; border: 2px solid; border-color: #f0958a #6d1a12 #6d1a12 #f0958a; cursor: pointer; }
+.inv-x:hover { background: #df4a3a; }
+body.mobile .inv-x { display: none; }
+body.mobile .inv-btn { min-width: 84px; height: 50px; font-size: 1.1rem; }
+body.mobile.portrait .inv-btn { min-width: 110px; height: 72px; font-size: 1.3rem; }
 .inv-grid {
   display: grid;
   gap: 2px;
@@ -1364,6 +1376,8 @@ body.mobile:not(.portrait) .tc-zone {
   border: 0;
   width: var(--slot);
   height: var(--slot);
+  /* (a number that changes in a slot is laid out in the slot, not with the whole page) */
+  contain: layout size;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1973,7 +1987,6 @@ body.inv-creative .bag { visibility: hidden; }
 body.oneblock .effects-list { top: calc(64px + var(--safe-t)); right: auto; left: calc(8px + var(--safe-l)); }
 body.oneblock:has(> .fps:not(.hidden)) .effects-list { top: calc(100px + var(--safe-t)); }
 
-body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) + 176px + 10px); }
 
 /* Multiplayer on a phone held sideways: slimmer buttons and lines, so the list shows whole worlds (at 740 x 360
    it had room for less than one row) */
@@ -2025,6 +2038,17 @@ body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) +
   --p: 4%;
 }
 .enter-screen.gone { opacity: 0; pointer-events: none; }
+/* one of each kind of moving layer the play has, so the browser has its shaders before the first fight (enterScreen.ts):
+   a bar in its box, the grab button's pull, the note, the damage number. In their own size and make (the number starts
+   between two pixels and changes with the percent): another one is another shader. Too faint to see */
+.es-warm i { position: absolute; left: 20px; bottom: 20px; width: 150px; height: 12px; font-style: normal; background: #123; opacity: 0.03; }
+.es-warm b { display: block; height: 100%; background: #ffd23f; opacity: 0.5; transform-origin: 0 50%; animation: es-stretch 0.3s linear infinite; }
+.es-warm i:nth-child(2) { bottom: 40px; height: 88px; background: linear-gradient(#123, #234); animation: es-slide 0.3s linear infinite alternate; }
+.es-warm i:nth-child(3) { left: auto; right: 14px; top: 34%; bottom: auto; width: 250px; height: 64px; background: linear-gradient(#123, transparent); contain: layout paint; animation: es-away 0.3s linear infinite alternate; }
+.es-warm i:nth-child(4) { left: calc(50% + 22px); top: calc(50% - 26px); bottom: auto; width: 90px; height: 1.6em; font-size: 1.25rem; background: none; text-shadow: 1px 1px 0 #000, 0 0 3px #000; contain: strict; will-change: transform, opacity; animation: es-away 0.3s linear infinite alternate; }
+@keyframes es-stretch { from { transform: scaleX(0); } to { transform: scaleX(0.43); } }
+@keyframes es-slide { to { transform: translateX(1.7px); } }
+@keyframes es-away { from { opacity: 0.03; transform: translate(3.3px, 0); } to { opacity: 0.01; transform: translate(9px, -31px); } }
 /* another map's name (single player), in place of the game's */
 .enter-screen.named .logo { visibility: hidden; }
 .enter-screen .es-title {

@@ -1,12 +1,13 @@
 /** What the page and single player's worker say to each other (solo/room.ts, solo/worker.ts). Types and one id: no code. */
+import type { FurnaceData } from '../../../server/src/sim/furnace.ts'
 import type { WorldSave } from '../saves/format'
 
 /** the player's id in their own map */
 export const SOLO_ID = 'me'
 
 export type SoloRequest =
-  /** open a map (save: null for a new one) */
-  | { t: 'open'; seed: number; save: WorldSave | null }
+  /** open a map (save: null for a new one); horror: a One Block world, else the pixel islands */
+  | { t: 'open'; seed: number; save: WorldSave | null; horror: boolean }
   /** a room message (network/index.ts) */
   | { t: 'msg'; type: string; m: unknown }
   /** the map as it is now, please (answered with `save` and the same rid) */
@@ -22,4 +23,6 @@ export type SoloEvent =
   | { t: 'msg'; type: string; m: unknown }
   | { t: 'tick'; time: number; mobs?: SoloMob[]; items?: SoloItem[] }
   | { t: 'sign'; key: string; text: string | null }
+  /** a furnace changed (null: it is gone) */
+  | { t: 'furnace'; key: string; data: FurnaceData | null }
   | { t: 'save'; rid: number; save: WorldSave }

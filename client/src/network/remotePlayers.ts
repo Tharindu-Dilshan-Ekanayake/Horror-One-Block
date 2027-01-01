@@ -50,6 +50,8 @@ const TRI_BUDGET = { LOW: 100_000, MEDIUM: 300_000, HIGH: 300_000 } as const
  * for an avatar that never came (it keeps trying: bloxity/avatar.ts retryLater)
  */
 const BOX_AFTER_MS = 10000
+/** the player's own (the lobby): they are never without a body for long */
+const OWN_BOX_MS = 5000
 /** the tag floats this far above the eye (over the head) */
 const NAME_UP = 0.48
 
@@ -106,6 +108,8 @@ export type PlayerSnapshot = {
   act?: number
   swing?: number
   dead?: boolean
+  /** this browser's own player, seen from behind (the lobby): drawn where they are now, not a moment ago */
+  live?: boolean
 }
 
 type Tracked = {
@@ -312,6 +316,12 @@ export default class RemotePlayers {
     // a new snapshot from the server; then the place to draw, evenly between two snapshots
     if (s.track.changed(p.x, p.y, p.z, p.ry)) s.track.push(this.now, p.x, p.y, p.z, p.ry)
     s.track.sample(this.now, drawn)
+    if (p.live) {
+      drawn.x = p.x
+      drawn.y = p.y
+      drawn.z = p.z
+      drawn.ry = p.ry
+    }
     const dx = p.x - drawn.x
     const dy = p.y - drawn.y
     const dz = p.z - drawn.z
@@ -335,7 +345,7 @@ export default class RemotePlayers {
     s.dist = cx * cx + cy * cy + cz * cz
 
     // their body, solid to us when near (not the dead): its feet and height as drawn (lower sneaking)
-    if (!p.dead && s.dist < SOLID_NEAR * SOLID_NEAR) {
+    if (!p.dead && !p.live && s.dist < SOLID_NEAR * SOLID_NEAR) {
       const d = this.solids.data
       const k = this.solids.count++ * 4
       d[k] = s.x
@@ -346,7 +356,7 @@ export default class RemotePlayers {
 
     // their footsteps when near, in our rhythm: main plays them on what they stand on (nothing in the
     // air or the water). None sneaking or sitting; a jump across the map is not a walk
-    if ((p.act ?? 0) & (ACT_SNEAK | ACT_SIT) || walked > 1.5 || s.dist > STEP_NEAR * STEP_NEAR) s.stepDist = STEP_EVERY - STEP_FIRST
+    if (p.live || (p.act ?? 0) & (ACT_SNEAK | ACT_SIT) || walked > 1.5 || s.dist > STEP_NEAR * STEP_NEAR) s.stepDist = STEP_EVERY - STEP_FIRST
     else if ((s.stepDist += walked) >= STEP_EVERY) {
       s.stepDist = 0
       this.onStep?.(s.x, s.y - EYE_HEIGHT, s.z)
@@ -418,7 +428,7 @@ export default class RemotePlayers {
 
     // positions are the remote camera (eye); build the body below it. Dressed (and its rig shown), or
     // its real avatar still coming: no box
-    if (!(s.avatar && s.avatar.drawn) && this.now - s.since >= BOX_AFTER_MS) {
+    if (!(s.avatar && s.avatar.drawn) && this.now - s.since >= (p.live ? OWN_BOX_MS : BOX_AFTER_MS)) {
       const box = this.boxes++
       dummy.rotation.set(0, s.ry, 0)
       dummy.position.set(s.x, s.y + lift - HEAD_SIZE - BODY_HEIGHT / 2, s.z)
@@ -446,7 +456,8 @@ export default class RemotePlayers {
       } else if (s.cell < 0) s.cell = this.tags.take(name)
       else this.tags.rename(s.cell, name)
     }
-    if (s.cell < 0 || s.dist >= NAME_FAR * NAME_FAR) return
+    // (one's own from right behind would fill the screen)
+    if (s.cell < 0 || s.dist >= NAME_FAR * NAME_FAR || (p.live && s.dist < 9)) return
     // above the avatar's own head (tall, big-headed or hatted avatars reach above the usual height)
     let y = s.y + NAME_UP
     const top = !s.avatar ? 0 : s.root.visible ? s.avatar.measureTop(this.now) : s.avatar.headTop
