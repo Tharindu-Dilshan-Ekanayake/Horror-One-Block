@@ -361,6 +361,8 @@ body:not(.mobile) .inv-screen.quick .inv-craft { box-sizing: border-box; padding
   .inv-screen.quick .q-pane { grid-column: 1; grid-row: 2 / 4; width: 372px; }
   .inv-screen.quick .main-grid { grid-column: 2; grid-row: 2; }
   .inv-screen.quick .hotbar-grid { grid-column: 2; grid-row: 3; align-content: start; }
+  .inv-screen.quick .inv-menu { grid-column: 2; grid-row: 3; align-self: end; margin: 0; }
+  .inv-screen.quick .inv-menu button { height: 58px; }
   .inv-screen.quick .q-times button { min-width: 58px; height: 58px; font-size: 1rem; }
   .q-info b { font-size: 1.05rem; }
   body:not(.mobile) .inv-screen.quick .inv-craft { padding-right: 56px; }

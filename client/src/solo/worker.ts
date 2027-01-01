@@ -24,6 +24,7 @@ import { cleanSkyClock, skyPlain } from '../../../server/src/sim/skyclock.ts'
 import { KNOB_DEFAULTS } from '../../../server/src/sim/knobs.ts'
 import { packSign } from '../../../server/src/sim/signs.ts'
 import type { WorldSave } from '../saves/format'
+import { cleanCounts } from '../../../server/src/sim/content/data/videos.ts'
 import { SOLO_ID, type SoloEvent, type SoloMob, type SoloRequest } from './protocol'
 
 /** the simulation's step (ms), as the server's */
@@ -449,6 +450,15 @@ class SoloWorld {
         send('brought', s.bring(p, inv, m.kit, m.lv, m.bag))
         this.invDirty = true
         return this.changed()
+      // earned with videos (ui/index.ts gives them while the player lives; one who died since: when they are back)
+      case 'videos': {
+        const hand = () => {
+          if (!s.videos(p, cleanCounts(m.owed))) return void setTimeout(hand, 1000)
+          this.invDirty = true
+          this.changed()
+        }
+        return hand()
+      }
       case 'throw':
         s.throwPotion(p, Number(m.dx), Number(m.dy), Number(m.dz), inv)
         return this.ack(m.seq)

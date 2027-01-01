@@ -40,10 +40,26 @@
     <script>window.__sdkLoad = new Promise(function (done) { window.__sdkLoaded = done })</script>
     <!-- (fetchpriority: an async script is fetched at low priority, behind the game's own code: 2 to 2.8 s on a phone on 4G, and the way into a room waits for it) -->
     <script async fetchpriority="high" src="https://sdk.bloxity.io/v1/legion-sdk.min.js" onload="__sdkLoaded(true)" onerror="__sdkLoaded(false)"></script>
-    <!-- the way into a room (src/network warmJoin) asks these servers first thing: their connections are opened now, while the game's code downloads. Quick Play's server; the matchmaker twice: the SDK asks it without cookies, the Colyseus client with them -->
-    <link rel="preconnect" href="https://horror-one-block.host.bloxity.io" crossorigin />
-    <link rel="preconnect" href="https://play.bloxity.io" crossorigin />
-    <link rel="preconnect" href="https://play.bloxity.io" />
+    <!-- the way into a room (src/network warmJoin) asks these servers first thing: their connections are opened now, while the game's code downloads. Quick Play's server; the matchmaker twice: the SDK asks it without cookies, the Colyseus client with them. Their addresses are the platform's to tell (window.BLOXITY_ENV, in the pages it serves) -->
+    <script>
+      (function (told) {
+        try {
+          var play = told && new URL(told.playUrl)
+          if (!play) return
+          var dev = location.hostname === 'horror-one-block.dev.' + play.hostname ? '.dev' : ''
+          var add = function (href, cors) {
+            var l = document.createElement('link')
+            l.rel = 'preconnect'
+            l.href = href
+            if (cors) l.crossOrigin = ''
+            document.head.appendChild(l)
+          }
+          add('https://horror-one-block' + dev + '.' + play.hostname.replace(/^play\./, 'host.'), true)
+          add(play.origin, true)
+          add(play.origin, false)
+        } catch (e) { /* no matter: they are only opened later */ }
+      })(window.BLOXITY_ENV)
+    </script>
     <!-- the boot screen: styled from the first byte (the game's stylesheet comes with its script), nothing unstyled shows -->
     <style>
       /* no scroll bar: the game's (hidden) page under the boot screen still takes room until its stylesheet arrives */
@@ -446,7 +462,7 @@
           'Tip: the inventory has every block: modern panels, LED lights, cars, sofas and more',
           'Tip: double-tap Jump to fly',
           'Tip: your island saves by itself: just build',
-          'Tip: Invite Friends in the pause menu brings your friends into your server',
+          'Tip: Invite in the Boxity menu brings your friends into your server',
           'Tip: lamps and lanterns light up your island at night'
         ]
         if (document.documentElement.className === 'horror') tips = [
@@ -505,7 +521,6 @@
         <span id="player-gems" class="player-gems hidden"></span>
       </div>
       <button id="play" class="button">Resume</button>
-      <button id="invite-friends" class="button hidden" title="Your Boxity friends, or a code to send: up to 6 players">Invite Friends</button>
       <div class="menu-row options-row">
         <button id="setting" class="button">Options...</button>
         <button id="exit-solo" class="button hidden">Save and Exit</button>

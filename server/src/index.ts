@@ -13,6 +13,7 @@ import { onlineEndpoints } from './api/online.ts'
 import { saveEndpoints } from './api/saves.ts'
 import { referEndpoints } from './api/refer.ts'
 import { knobEndpoints, startEvents } from './events.ts'
+import { startVideoRewards, videoEndpoints } from './videoRewards.ts'
 import { installRoomReporter } from './legion-room-reporter.ts'
 import { checkContent, contentSummary } from './sim/checkContent.ts'
 import {
@@ -89,8 +90,9 @@ const server = defineServer({
   // GET /api/online (and POST /api/online/ping) is how many are playing now, for the title screen
   // /api/me/saves, /api/me/save...: single player worlds kept in the player's account (every device)
   // GET /api/knobs: what Boxity's events set now (single player follows it too)
+  // /api/videos...: items earned by watching videos (One Block Horror)
   // /api/me/refer...: Invite a friend (the account's friend code, a friend's code entered, jade waiting)
-  routes: createRouter({ health, webhook, ...menuEndpoints, ...statsEndpoints, ...onlineEndpoints, ...saveEndpoints, ...knobEndpoints, ...referEndpoints })
+  routes: createRouter({ health, webhook, ...menuEndpoints, ...statsEndpoints, ...onlineEndpoints, ...saveEndpoints, ...knobEndpoints, ...referEndpoints, ...videoEndpoints })
 })
 
 listen(server, port).then(() => {
@@ -100,6 +102,8 @@ listen(server, port).then(() => {
   )
   // Boxity game events: declare the knobs, then follow the live values (nothing without the Boxity env)
   startEvents()
+  // the items players earn with videos: declared to Boxity, its settings followed
+  startVideoRewards()
   // Boxity's Open Rooms list on the game page (no-op outside a Legion deployment)
   installRoomReporter()
 })

@@ -160,6 +160,8 @@ type PlayerData = {
   /** the chest this player has open ("x,y,z"), null when none */
   openChest: string | null
   /** Invite a friend: jade being handed out (one at a time), and when it was last asked for */
+  /** what they earned with videos is on its way into their bag */
+  videoBusy?: boolean
   referBusy?: boolean
   referAt?: number
   /** the head block of their bed (respawn point), null = world spawn */
@@ -1044,6 +1046,28 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       pd.invDirty = true
       pd.saveDirty = true
       this.worldDirty = true
+    },
+
+    // what the player earned with videos (videoRewards.ts): out of the store, into their bag, and saved at once
+    video_take: (client: Client) => {
+      const pd = this.players.get(client.sessionId)
+      const store = this.store
+      const key = pd?.key
+      if (!pd || !key || !store || pd.videoBusy || !this.session.horror || this.simPlayer(client)?.dead !== false) return
+      pd.videoBusy = true
+      void store
+        .videoTake(key)
+        .then(async owed => {
+          if (!Object.keys(owed).length) return
+          const p = this.simPlayer(client)
+          // (left or died meanwhile: it waits for the next time)
+          if (!p || !this.players.has(client.sessionId) || !this.session.videos(p, owed)) return store.videoOwe(key, owed)
+          pd.invDirty = true
+          this.flushInventory(client, pd)
+          await this.savePlayer(client.sessionId, pd)
+        })
+        .catch(e => console.warn('[videos] hand-out failed:', (e as Error).message))
+        .finally(() => (pd.videoBusy = false))
     },
 
     // content phase 9: through an Ember Gate (the server picks the far side and tells the browser)

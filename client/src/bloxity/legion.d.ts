@@ -92,6 +92,14 @@ declare global {
     hide(): void
   }
 
+  interface LegionVideo {
+    status: string
+    reason?: string
+    rewardToken?: string
+    retryAfterMs?: number
+    test?: boolean
+  }
+
   interface LegionEmoteClip {
     len: number
     loop: boolean
@@ -203,17 +211,18 @@ declare global {
 
     ads: {
       isAvailable(): boolean
-      showRewarded(placement: string): Promise<{
-        status: string
-        reason?: string
-        rewardToken?: string
-        test?: boolean
-      }>
+      showRewarded(placement: string): Promise<LegionVideo>
       declareScreens(screens: Record<string, unknown>): void
       screen(type: string, opts?: Record<string, unknown>): LegionAdScreen
       hideScreen(): void
       onBreakStart(cb: (e?: unknown) => void): () => void
       onBreakEnd(cb: (e?: unknown) => void): () => void
+    }
+
+    /** (an older SDK has none) */
+    videoRewards?: {
+      getConfig(): Promise<unknown>
+      watchItem(id: string): Promise<LegionVideo>
     }
 
     deathScreen: {

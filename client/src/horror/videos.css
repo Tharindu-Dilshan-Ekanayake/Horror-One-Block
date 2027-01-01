@@ -1,0 +1,21 @@
+/* Items for watching videos (videos.ts) */
+.vd-over { position: fixed; inset: 0; z-index: 66; display: flex; align-items: center; justify-content: center; padding: 10px; box-sizing: border-box; background: rgba(0, 0, 0, 0.45); font-family: 'Pixelify Sans', Avenir, Helvetica, Arial, sans-serif; user-select: none; -webkit-user-select: none; }
+.vd-over.hidden, .vd-over .hidden { display: none; }
+.vd-box { display: flex; flex-direction: column; width: min(460px, 100%); max-height: min(600px, 92vh); box-sizing: border-box; color: #26242b; background: #b4b2bb; border: 4px solid #1a181f; box-shadow: inset 0 4px 0 #dcdae2, inset 0 -5px 0 #7d7a86; }
+.vd-head { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-bottom: 3px solid #8b8894; }
+.vd-head b { flex: 1; font-weight: 400; font-size: 1.35rem; }
+.vd-box button { font: inherit; cursor: pointer; border: 2px solid #1a181f; }
+.vd-x { width: 46px; height: 46px; font-size: 1.2rem; color: #fff; background: #c0392b; }
+.vd-list { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.vd-list * { touch-action: pan-y; }
+.vd-row { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 4px 6px; background: #cfcdd6; }
+.vd-row.best { background: #f3d77a; }
+.vd-row img { flex: none; width: 44px; height: 44px; image-rendering: pixelated; }
+.vd-row > div { flex: 1; min-width: 0; line-height: 1.15; }
+.vd-row b { font-weight: 400; font-size: 1.1rem; }
+.vd-row em { margin-left: 6px; padding: 1px 6px; font-style: normal; font-size: 0.75rem; color: #fff; background: #b3221c; }
+.vd-row small { display: block; font-size: 0.85rem; color: #4a4750; }
+.vd-row button { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; width: 92px; min-height: 48px; font-size: 1.15rem; color: #fff; background: #3c8527; box-shadow: inset 0 3px 0 #6cc349, inset 0 -4px 0 #245317; }
+.vd-row button::before { content: ''; border: solid transparent; border-width: 8px 0 8px 13px; border-left-color: #fff; }
+.vd-row button:disabled { background: #7d7a86; box-shadow: none; cursor: default; }
+.vd-say { min-height: 1.3em; padding: 6px 14px 10px; font-size: 0.95rem; }

@@ -191,6 +191,18 @@ export const referUse = (code: string) => call<{ result: ReferResult }>('/api/me
 /** the jade waiting, handed out now (single player puts it in its own inventory) */
 export const referClaim = () => call<{ jade: number }>('/api/me/refer/claim', { auth: true, body: {} })
 
+/** items earned with videos (server/src/videoRewards.ts): what is on, videos watched towards each, earned and waiting */
+export type VideoState = { items: { id: string; videos: number; best: boolean }[]; seen: Record<string, number>; owed: Record<string, number> }
+const asPlayer = async () => ({ guestKey: await boxity.guestKey() })
+export const videoState = async () => call<VideoState>('/api/videos', { auth: 'optional', body: await asPlayer() })
+/** a video was watched to its end: its token counts once */
+export const videoWatched = async (id: string, rewardToken: string) => call<VideoState & { won: boolean }>('/api/videos/watched', { auth: 'optional', body: { ...(await asPlayer()), id, rewardToken } })
+/** what is waiting, marked handed out now (single player puts it in its own bag) */
+export const videoTake = async () => call<{ owed: Record<string, number> }>('/api/videos/take', { auth: 'optional', body: await asPlayer() })
+
+/** the world of a room a friend was invited to, and its code if it is private (Boxity's Invite: ?roomId=) */
+export const roomWay = (roomId: string) => call<{ worldId: string; invite: string }>('/api/rooms/way', { body: { roomId } })
+
 /**
  * What the player typed into Join by Code: a world id ("W05") or an invite code ("W05-7KQ").
  * null when it is neither.

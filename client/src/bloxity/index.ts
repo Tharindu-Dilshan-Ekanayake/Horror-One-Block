@@ -201,6 +201,7 @@ class Boxity {
   readonly onSetting = new Emitter<{ key: SettingKey; value: string }>()
   readonly onAdBreak = new Emitter<boolean>()
   readonly onRespawn = new Emitter<void>()
+  readonly onPointerLock = new Emitter<boolean>()
   readonly onEmote = new Emitter<string>()
   readonly onChat = new Emitter<LegionChatMessage>()
   readonly onAvatar = new Emitter<LegionEquipped>()
@@ -301,6 +302,8 @@ class Boxity {
     this.unsubs.push(
       sdk.player.onEvent((event, data) => {
         if (event === 'respawn_request') this.onRespawn.emit()
+        // the mouse: let go while Boxity's menu is up, the game's again once it closes
+        else if (event === 'pointer_lock_changed') this.onPointerLock.emit(data === true)
         else if (event === 'play_emote' && typeof data === 'string') this.onEmote.emit(data)
       })
     )
@@ -426,48 +429,27 @@ class Boxity {
     }
   }
 
-  async getFriends() {
+  /** can a video be played for a reward now? (never outside Boxity) */
+  adsAvailable() {
     try {
-      return (await this.sdk?.social.getFriends()) ?? []
+      return !!this.sdk?.ads.isAvailable()
     } catch {
-      return []
-    }
-  }
-
-  /**
-   * Invite friends: Boxity's link to this game carrying the room (`ref`: the room code, ui/rooms.ts
-   * linkedRoom). In a room (`inRoom`) it also carries the room, so the friend lands in the same one;
-   * elsewhere none. Without the SDK: this page's own address (?join=).
-   */
-  inviteLink(code: string, inRoom: boolean) {
-    try {
-      const link = this.sdk?.social.getInviteFriendsLink({ ref: code, ...(inRoom ? {} : { roomId: '', partyId: '' }) })
-      if (link) return link
-    } catch {
-      /* the page's own address below */
-    }
-    return `${location.origin}${location.pathname}?join=${encodeURIComponent(code)}`
-  }
-
-  /**
-   * Boxity's invite into the room played now: the friend gets a message, and its Join opens the game in this
-   * room. The room is told to Boxity first (updateRoom), so the invite carries the right one.
-   */
-  async inviteFriend(userId: string) {
-    if (!this.sdk || !userId) return false
-    try {
-      if (this.room) this.sdk.game.updateRoom(this.room)
-      return !!(await this.sdk.social.inviteFriend(userId))
-    } catch (e) {
-      console.warn('[bloxity] invite failed', e)
       return false
     }
   }
+  /** a video for an item (horror/videos.ts). Only 'completed' counts, and only once the server has checked its token */
+  async watchVideo(id: string): Promise<LegionVideo> {
+    const sdk = this.sdk
+    if (!sdk || !this.adsAvailable()) return { status: 'disabled' }
+    return sdk.videoRewards ? sdk.videoRewards.watchItem(id) : sdk.ads.showRewarded(`item-${id}`)
+  }
 
-  /** Boxity's sign-in popup (a guest asked to sign in); true once signed in */
-  async signIn() {
+  /** Boxity's own menu over the game (its toolbar's): false outside Boxity. It gives the mouse back when it closes */
+  showMenu() {
     try {
-      return !!(await this.sdk?.auth.showAuthPopup())
+      if (!this.sdk?.portal.isInIframe()) return false
+      this.sdk.portal.showMenu(true)
+      return true
     } catch {
       return false
     }

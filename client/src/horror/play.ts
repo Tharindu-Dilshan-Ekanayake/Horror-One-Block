@@ -57,6 +57,8 @@ export type PlayHost = {
   watch(el: HTMLElement): void
   /** a bed the player used: they come back there */
   bed(x: number, y: number, z: number): void
+  /** what was earned with videos may come now */
+  videos(): void
   /** the bag's screen: quick crafting goes into it */
   bag: InventoryScreen
 }
@@ -307,7 +309,7 @@ export default class HorrorPlay {
     world.renderer.doubleName = id => this.fakeName(id)
     network.onLucky = (kind, items) => {
       if (!this.on || !items.length) return
-      if (kind === 'morning' || kind === 'balloon') {
+      if (kind === 'morning' || kind === 'balloon' || kind === 'video') {
         const words = items.map(i => (i.count > 1 ? `${i.count} ${nameOf(i.id)}` : nameOf(i.id))).join(', ')
         this.note(kind === 'morning' ? 'From your kit' : 'You got', words, iconOf(items[0].id))
         host.audio.playEffect('lucky')
@@ -823,6 +825,7 @@ export default class HorrorPlay {
     if (!this.brought && this.host.free()) {
       this.brought = true
       this.kit = wallet.kit
+      this.host.videos()
       if (this.kit || wallet.bag.length) network.sendBring(this.kit, wallet.level(this.kit), wallet.bag as [string, number][])
     }
     if (this.got && now - this.gotAt > 20_000 && this.host.free()) {

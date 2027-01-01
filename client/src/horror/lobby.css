@@ -9,6 +9,7 @@ body.in-lobby:not(.in-range) .tc-attack, body.in-lobby:not(.in-range) .tc-use, b
 body:has(> .menu:not(.hidden)) .lb-hud { display: none; }
 .lb-side { position: absolute; left: calc(12px + var(--safe-l)); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
 .lb-side .hz-btn { position: relative; width: 82px; height: 74px; padding: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 0.95rem; color: #2b2930; background: #a9a7b0; box-shadow: inset 0 3px 0 #d7d5dc, inset 0 -4px 0 #6d6a76; }
+.lb-side .hz-btn.hidden { display: none; }
 .lb-side .hz-btn:hover { background: #c1bfc8; }
 .lb-side img { width: 40px; height: 40px; image-rendering: pixelated; }
 .lb-gem { flex: none; display: inline-block; width: 14px; height: 18px; background: #b05cff; clip-path: polygon(50% 0, 100% 35%, 80% 100%, 20% 100%, 0 35%); box-shadow: inset 7px 0 0 #d9a8ff; }
@@ -16,6 +17,14 @@ body:has(> .menu:not(.hidden)) .lb-hud { display: none; }
 .lb-purse .lb-gem { width: 20px; height: 26px; box-shadow: inset 10px 0 0 #d9a8ff; }
 .lb-tip { position: absolute; left: 50%; bottom: calc(26px + var(--safe-b)); transform: translateX(-50%); font-size: 1.3rem; white-space: nowrap; }
 .lb-hud .lb-menu { position: absolute; right: calc(12px + var(--safe-r)); top: calc(12px + var(--safe-t)); pointer-events: auto; font-size: 1rem; }
+@media (max-height: 760px) {
+  .lb-side { gap: 5px; }
+  .lb-side .hz-btn { width: 74px; height: 62px; font-size: 0.85rem; }
+  .lb-side img { width: 30px; height: 30px; }
+}
+@media (max-height: 560px) {
+  body:not(.mobile) .lb-side { flex-flow: row wrap; width: 156px; }
+}
 /* fingers: the stick has the bottom left, jump the bottom right */
 body.mobile .lb-side { top: calc(112px + var(--safe-t)); transform: none; gap: 5px; }
 body.mobile .lb-side .hz-btn { width: 60px; height: 52px; font-size: 0.68rem; padding: 2px; }
@@ -23,7 +32,12 @@ body.mobile .lb-side img { width: 28px; height: 28px; }
 body.mobile .lb-purse { bottom: auto; top: calc(66px + var(--safe-t)); font-size: 1.4rem; }
 body.mobile .lb-tip { bottom: auto; top: calc(70px + var(--safe-t)); font-size: 1.1rem; }
 body.mobile .lb-hud .lb-menu { top: calc(60px + var(--safe-t)); }
-body.mobile:not(.portrait) .lb-side { flex-direction: row; top: calc(58px + var(--safe-t)); }
+body.mobile.portrait .lb-tip { left: auto; right: calc(12px + var(--safe-r)); top: calc(112px + var(--safe-t)); transform: none; }
+@media (max-height: 800px) {
+  /* (a short phone: two columns, clear of the stick) */
+  body.mobile.portrait .lb-side { flex-flow: row wrap; width: 126px; }
+}
+body.mobile:not(.portrait) .lb-side { flex-flow: row wrap; max-width: calc(100% - 130px); top: calc(58px + var(--safe-t)); }
 body.mobile:not(.portrait) .lb-purse { top: calc(14px + var(--safe-t)); left: calc(110px + var(--safe-l)); }
 body.mobile:not(.portrait) .lb-tip { top: calc(14px + var(--safe-t)); }
 

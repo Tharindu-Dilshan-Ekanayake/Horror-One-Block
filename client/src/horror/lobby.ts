@@ -47,6 +47,9 @@ export type LobbyHost = {
   free(): boolean
   /** the pause menu */
   menu(): void
+  options(): void
+  /** items for watching videos (videos.ts) */
+  videos(): void
   solo(id: string, name: string): void
   /** make a world for a party of n; its whole code once it is there ('' : it did not work) */
   party(n: number): Promise<string>
@@ -372,6 +375,8 @@ export default class Lobby {
 
   /** today's gun waits */
   private badge = el('em', 'lb-badge', '!')
+  /** FREE ITEMS: only where there are videos */
+  private videoBtn: HTMLElement | null = null
 
   constructor(private on: LobbyHost) {
     this.shops = new Shops({
@@ -400,11 +405,12 @@ export default class Lobby {
       }
     })
     const side = el('div', 'lb-side')
-    const pages: [Page | 'gun', string, string][] = [['shop', 'chest', 'SHOP'], ['gun', 'pistol', 'FREE GUN'], ['lucky', 'lucky_gun', 'LUCKY'], ['kits', 'iron_pickaxe', 'KITS'], ['trophies', 'golden_helmet', 'TROPHIES'], ['worlds', 'bookshelf', 'WORLDS'], ['range', 'rifle', 'RANGE']]
+    const pages: [Page | 'gun' | 'videos', string, string][] = [['shop', 'chest', 'SHOP'], ['videos', 'turret', 'VIDEOS'], ['gun', 'pistol', 'FREE GUN'], ['lucky', 'lucky_gun', 'LUCKY'], ['kits', 'iron_pickaxe', 'KITS'], ['trophies', 'golden_helmet', 'TROPHIES'], ['worlds', 'bookshelf', 'WORLDS'], ['range', 'rifle', 'RANGE']]
     for (const [page, icon, name] of pages) {
       const b = button('', 'lb-side-btn', () => {
         if (this.going) return
         if (page === 'gun') return this.shops.freeGun()
+        if (page === 'videos') return on.videos()
         // (the range is a place: there at once, its panel opens as one stands in it)
         if (page === 'range' && this.at !== 'range') {
           this.shops.close(false)
@@ -421,11 +427,12 @@ export default class Lobby {
       i.dataset.icon = icon
       b.append(i, el('span', '', name))
       if (page === 'gun') b.append(this.badge)
+      if (page === 'videos') this.videoBtn = b
       side.append(b)
     }
     const gems = el('div', 'lb-purse')
     gems.append(el('i', 'lb-gem'), this.purse)
-    const menu = button('MENU', 'lb-menu', () => on.menu())
+    const menu = button('OPTIONS', 'lb-menu', () => on.options())
     this.hud.append(side, gems, this.tip, menu)
     own(side)
     own(menu)
@@ -454,6 +461,9 @@ export default class Lobby {
     this.resume = null
     this.back = BACK
     this.me.ry = Math.PI
+    const videos = () => this.videoBtn?.classList.toggle('hidden', !boxity.adsAvailable())
+    videos()
+    void boxity.ready.then(videos)
     this.own = new LobbyPads()
     this.props = new Props(this.on.scene)
     this.range = new Range({

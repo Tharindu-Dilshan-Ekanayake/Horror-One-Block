@@ -25,6 +25,12 @@ import { BALLOON_GUNS, GUNS, LUCKY_KINDS, balloonGun, foundKind, luckyKind } fro
 import { MODIFIERS, VOTE_TIME } from '../src/sim/content/data/modifiers.ts'
 import { BAG_ITEMS, FREE_GUN, GOODS, KITS, SPECIALS } from '../src/sim/content/data/kits.ts'
 import { ITEM_REGISTRY } from '../src/sim/content/index.ts'
+import { VIDEO_ITEMS } from '../src/sim/content/data/videos.ts'
+import { FileStore } from '../src/persist/fileStore.ts'
+import { offersOf } from '../src/videoRewards.ts'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Grab } from '../src/sim/horror.ts'
 
 const DT = 0.05
@@ -1053,6 +1059,37 @@ function clearOthers(g: Game, keep: Mob) {
   }
   check('a tick on the blood moon', total / ticks < 5, `avg ${(total / ticks).toFixed(2)} ms, max ${max.toFixed(1)} ms, up to ${mobs} monsters`)
   check('never more monsters than the browser can draw', mobs <= 19)
+}
+
+// ---- items for videos: the count, what is owed, and into the bag
+{
+  check('the video list', VIDEO_ITEMS.map(v => `${v.id} ${v.videos}`).join() === 'ammo 1,medkit 1,flare 2,turret 3,flamethrower 5')
+  check('every video item is an item', VIDEO_ITEMS.every(v => ITEM_REGISTRY.has(v.icon) && v.give.every(([item]) => ITEM_REGISTRY.has(item))))
+  const off = offersOf({ config: { items: [{ id: 'turret', videos: 4, enabled: true }, { id: 'ammo', enabled: false }, { id: 'nonsense', videos: 1 }, null] } })
+  check("Boxity's settings are followed", JSON.stringify(off) === '[{"id":"turret","videos":4,"best":false}]', JSON.stringify(off))
+  check('an answer that is none changes nothing', offersOf({}) === null && offersOf(null) === null)
+  const dir = await mkdtemp(join(tmpdir(), 'videos-'))
+  const store = new FileStore(dir)
+  const a = await store.videoAdd('guest_a', 'flare', 2)
+  const b = await store.videoAdd('guest_a', 'flare', 2)
+  check('two videos for a flare', !a.won && a.seen.flare === 1 && b.won && !b.seen.flare && b.owed.flare === 1, JSON.stringify([a, b]))
+  await store.videoAdd('guest_a', 'turret', 3)
+  await store.videoMove('guest_a', 'legion_a')
+  const moved = await store.videoState('legion_a')
+  check('signing in keeps the count', moved.seen.turret === 1 && moved.owed.flare === 1 && !Object.keys((await store.videoState('guest_a')).owed).length, JSON.stringify(moved))
+  const two = await Promise.all([store.videoTake('legion_a'), store.videoTake('legion_a')])
+  check('handed out once', two.filter(t => t.flare === 1).length === 1 && !Object.keys(await store.videoTake('legion_a')).length, JSON.stringify(two))
+  await store.videoOwe('legion_a', { flare: 1 })
+  check('owed again when it could not be given', (await new FileStore(dir).videoState('legion_a')).owed.flare === 1)
+  await rm(dir, { recursive: true, force: true })
+  const g = game(1)
+  const p = g.ps[0]
+  const count = (item: string) => g.inv().slots.reduce((n, s) => n + (s?.id === item ? s.count : 0), 0)
+  const gives = VIDEO_ITEMS.flatMap(v => v.give)
+  const was = gives.map(([item]) => count(item))
+  check('into the bag', g.s.videos(p, Object.fromEntries(VIDEO_ITEMS.map(v => [v.id, 1]))) && gives.every(([item, n], i) => count(item) === was[i] + n), gives.map(([item], i) => `${item} +${count(item) - was[i]}`).join(', '))
+  p.dead = true
+  check('not to the dead', !g.s.videos(p, { medkit: 1 }))
 }
 
 console.log(bad ? `\n${bad} FAILED` : '\nall good')

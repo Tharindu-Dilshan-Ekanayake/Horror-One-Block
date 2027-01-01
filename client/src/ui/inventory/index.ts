@@ -34,6 +34,7 @@ export default class InventoryScreen {
       <div class="inv-title inv-bar"><span>Inventory</span><button type="button" class="inv-btn">Sort</button></div>
       <div class="inv-grid main-grid" id="main-grid"></div>
       <div class="inv-grid hotbar-grid" id="hotbar-grid"></div>
+      <div class="inv-menu"></div>
       <button type="button" class="inv-x" title="Close (E)" aria-label="Close">✕</button>`
     this.book = new RecipeBook(inventory, ops)
     this.root.appendChild(this.book.root)
@@ -55,6 +56,7 @@ export default class InventoryScreen {
     this.hotbarGrid = this.root.querySelector('#hotbar-grid') as HTMLElement
     this.result = this.root.querySelector('#craft-result') as HTMLElement
     this.title = this.root.querySelector('#inv-title') as HTMLElement
+    this.menu = this.root.querySelector('.inv-menu') as HTMLElement
 
     this.equipBox = this.root.querySelector('#inv-equip') as HTMLElement
     const armorGrid = this.root.querySelector('#armor-grid') as HTMLElement
@@ -103,6 +105,8 @@ export default class InventoryScreen {
   hotbarGrid: HTMLElement
   result: HTMLElement
   title: HTMLElement
+  /** under the player's own bag (not a crafting table): the way to the options and out (ui/index.ts) */
+  menu: HTMLElement
   size: 2 | 3 = 2
   isOpen = false
   book: RecipeBook
@@ -136,6 +140,7 @@ export default class InventoryScreen {
     this.craftGrid.classList.toggle('three', size === 3)
     // armour is worn from the player's own inventory screen (not at a crafting table)
     this.equipBox.classList.toggle('hidden', size === 3)
+    this.menu.classList.toggle('hidden', size === 3)
     // the grid is always stored 3x3 row-major; the 2x2 uses its top-left cells
     for (let r = 0; r < size; r++)
       for (let c = 0; c < size; c++) {

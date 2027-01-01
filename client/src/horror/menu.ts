@@ -210,7 +210,7 @@ export class PartyWait {
   private copied: HTMLButtonElement
   isOpen = false
 
-  constructor(on: { start(): void; leave(): void; invite(): void }) {
+  constructor(on: { start(): void; leave(): void }) {
     const scene = (window as unknown as { __scene?: () => HTMLElement }).__scene?.()
     if (scene) this.root.append(scene)
     this.copied = button('Copy', '', () => {
@@ -223,7 +223,7 @@ export class PartyWait {
       if (!navigator.clipboard) return said(false)
       navigator.clipboard.writeText(text).then(() => said(true), () => said(false))
     })
-    this.codeBox.append(el('span', '', 'Your code'), this.code, this.copied, button('Send a link', '', on.invite))
+    this.codeBox.append(el('span', '', 'Your code'), this.code, this.copied)
     this.start = button('Start Now', 'big red', on.start)
     const box = el('div', 'hz-box')
     box.append(this.line, this.bar, this.names, this.codeBox, this.start, button('Leave', '', on.leave))

@@ -16,7 +16,7 @@ import { WorldClock } from './clock'
 import { cleanSkyClock, newSkyClock, type SkyClock } from '../../../server/src/sim/skyclock.ts'
 import { boxity, HOSTING_ID } from '../bloxity'
 import { getBloxityEnv } from '../bloxity/env'
-import { localServerUrl, quickPlaySoon, rememberWorld } from './api'
+import { localServerUrl, quickPlaySoon, rememberWorld, roomWay } from './api'
 import { ROOM_SEATS, type VisitRow } from '../../../server/src/sim/plots.ts'
 import { AHEAD_PER_MESSAGE, packAhead, type Ahead } from '../../../server/src/sim/ahead.ts'
 
@@ -273,7 +273,7 @@ export default class Network {
   onGear?: (view: GearView) => void
   /** the horror's modifiers: three to choose from, or the one that holds */
   onMods?: (view: ModView) => void
-  onLucky?: (kind: LuckyKind | 'airdrop' | 'balloon' | 'morning', items: { id: string; count: number }[]) => void
+  onLucky?: (kind: LuckyKind | 'airdrop' | 'balloon' | 'morning' | 'video', items: { id: string; count: number }[]) => void
   /** the kit / the bag from the lobby are in */
   onBrought?: (kit: boolean, bag: boolean) => void
   onArrow?: (fx: number, fy: number, fz: number, tx: number, ty: number, tz: number, t?: number) => void
@@ -470,7 +470,7 @@ export default class Network {
     await boxity.ready
     this.target = target.create ? target : { worldId: target.worldId && WORLD_ID_RE.test(target.worldId) ? target.worldId : defaultWorld(), invite: target.invite, visit: target.visit }
     this.guestKey = await boxity.guestKey()
-    const options = this.joinOptions()
+    let options = this.joinOptions()
     let room: Room | null = null
 
     // Boxity's Join button / an invite link (?roomId=): that room, on the page's first join only (after
@@ -482,6 +482,12 @@ export default class Network {
         room = await this.joinByRoomId(wantedRoom, options)
       } catch (e) {
         console.warn('[multiplayer] ?roomId= join failed, falling back to matchmaking', e)
+        // (a party's private room is in no list: its server tells its world and code)
+        const way = await roomWay(wantedRoom).catch(() => null)
+        if (way && WORLD_ID_RE.test(way.worldId)) {
+          this.target = { worldId: way.worldId, ...(way.invite ? { invite: way.invite } : {}) }
+          options = this.joinOptions()
+        }
       }
     }
     // matchmaker only: joinOrCreate({ worldId }) matches the world's room (filterBy). A world open on
@@ -685,7 +691,7 @@ export default class Network {
       this.mods = m
       this.onMods?.(m)
     })
-    room.onMessage('lucky', (m: { kind: LuckyKind | 'airdrop' | 'balloon' | 'morning'; items: { id: string; count: number }[] }) => this.onLucky?.(m.kind, m.items))
+    room.onMessage('lucky', (m: { kind: LuckyKind | 'airdrop' | 'balloon' | 'morning' | 'video'; items: { id: string; count: number }[] }) => this.onLucky?.(m.kind, m.items))
     room.onMessage('brought', (m: { kit: boolean; bag: boolean }) => this.onBrought?.(m.kit, m.bag))
     room.onMessage('arrow', (m: { fx: number; fy: number; fz: number; tx: number; ty: number; tz: number; t?: number }) =>
       this.onArrow?.(m.fx, m.fy, m.fz, m.tx, m.ty, m.tz, m.t)
@@ -987,6 +993,10 @@ export default class Network {
   /** the kit (its level) and the bag from the lobby */
   sendBring = (kit: string, lv: number, bag: [string, number][]) => {
     this.room?.send('bring', { kit, lv, bag })
+  }
+  /** what was earned with videos goes into the bag (owed: single player's, asked of the server by the browser) */
+  sendVideos = (owed: Record<string, number>) => {
+    this.room?.send(this.solo ? 'videos' : 'video_take', this.solo ? { owed } : {})
   }
   sendThrow = (seq: number, dx: number, dy: number, dz: number) => {
     this.room?.send('throw', { seq, dx, dy, dz })

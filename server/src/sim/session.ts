@@ -127,6 +127,7 @@ import { chunkOf, editKey, parseEditKey } from './voxel.ts'
 import { BAG_ITEMS, BAG_SLOTS, KIT_BY_ID } from './content/data/kits.ts'
 import { ONEBLOCK_PHASES } from './content/data/oneblock.ts'
 import { foundKind, luckyItem, luckyOf, type GunData, type LuckyKind } from './content/data/guns.ts'
+import { VIDEO_BY_ID } from './content/data/videos.ts'
 import { FLARE, STARTER, airdropTable, buildKitOf, type BuildKit } from './content/data/gear.ts'
 import { kitCells } from './buildkits.ts'
 import type { ModView } from './content/data/modifiers.ts'
@@ -240,7 +241,7 @@ export type SessionEvents = {
   /** a player's gun went off (guns.ts) */
   onShot?(playerId: string, shot: Shot): void
   /** a player opened a lucky block: its kind and what was in it (theirs, or lying by `at`) */
-  onLucky?(playerId: string, kind: LuckyKind | 'airdrop' | 'balloon' | 'morning', items: { id: string; count: number }[]): void
+  onLucky?(playerId: string, kind: LuckyKind | 'airdrop' | 'balloon' | 'morning' | 'video', items: { id: string; count: number }[]): void
   /** the horror's airdrops and turrets changed (gear.ts): everybody is told */
   onGear?(view: GearView): void
   /** the horror's modifiers: three to choose from, or one holds now (horror.ts) */
@@ -2449,11 +2450,20 @@ export class GameSession {
   prize(p: SimPlayer, gun: string) {
     this.hand(p, 'balloon', [[gun, 1], ['ammo', 40]])
   }
+  /** items earned with videos (content/data/videos.ts): into the bag, what does not fit at their feet */
+  videos(p: SimPlayer, owed: Record<string, number>) {
+    if (!this.horror || p.dead) return false
+    for (const [id, n] of Object.entries(owed)) {
+      const v = VIDEO_BY_ID.get(id)
+      for (let i = 0; v && i < Math.min(n, 64); i++) this.hand(p, 'video', v.give)
+    }
+    return true
+  }
   /** what a kit sends each morning */
   gift(p: SimPlayer, what: [string, number][]) {
     this.hand(p, 'morning', what)
   }
-  private hand(p: SimPlayer, kind: 'balloon' | 'morning', what: [string, number][]) {
+  private hand(p: SimPlayer, kind: 'balloon' | 'morning' | 'video', what: [string, number][]) {
     const inv = this.inventories(p.id)
     if (!inv) return
     const items = what.map(([id, count]) => ({ id, count }))

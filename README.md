@@ -61,6 +61,11 @@ monsters, and the nights bring the rest.
   the player, an arrow on the screen says where. A flare calls one. What is in it grows with the days (`AIRDROP_LOOT`).
 - **Gun balloons** (`sim/gear.ts` `float`): after 100 s, then about every three and a half minutes, a balloon with a gun under it hangs near
   a player for two minutes. Jump up to the gun, or shoot the balloon.
+- **Free items** (`content/data/videos.ts` the list, `server/src/videoRewards.ts` the counting, `horror/videos.ts` the panel): under the bag
+  and in the lobby, only inside Boxity: 64 ammo or a med kit for a video, a flare for 2, a turret for 3, a flamethrower for 5. The
+  server checks each video with Boxity and keeps the count; an item waits there until its player is in a world, alive.
+- **Out of a game**: FREE ITEMS, OPTIONS and LEAVE are under the bag. In Boxity, Escape opens Boxity's menu (Invite is there too);
+  outside it, the game's own pause menu.
 - **Modifiers** (`content/data/modifiers.ts`, `sim/horror.ts` `openVote`, `horror/mods.ts`): each morning three to choose from (key L or the button); the one with
   most votes holds until the next morning: double drops, quiet night, moon jump, the horde (twice the monsters and crystals)...
 - **Turrets** (`sim/gear.ts`, drawn by `horror/gear.ts`): shoot at monsters within 18 blocks by themselves. 40 rounds come with one, 120 fit;
@@ -132,7 +137,7 @@ monsters, and the nights bring the rest.
   where the boot screen's bar was (`bootShown` in `client/src/boot.ts`).
 - **No title page.** The page joins a server with a free island as it starts (`playPublic` in
   `client/src/ui/index.ts`; asked for beside the engine's start, `warmJoin`). A friend's link (`?join=W05`,
-  from Invite Friends in the pause menu) or Boxity's Join button (`?roomId=`) leads into that server; when it is
+  a party's code goes the same way) or Boxity's Invite and Join buttons (`?roomId=`) leads into that server; when it is
   full or gone, into another one, which says why. A lost connection is tried again by itself. Sent away (idle,
   another tab), a panel says why with a Play button.
 - **Quick to open.** Nothing waits for Boxity's script but joining the room: the islands are made meanwhile

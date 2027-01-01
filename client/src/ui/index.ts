@@ -34,10 +34,11 @@ import type HorrorPlay from '../horror/play'
 import { stageInfo, type IslandView } from '../../../server/src/sim/oneblock.ts'
 import { isBed } from '../../../server/src/sim/blocks.ts'
 import type { SoloGame } from '../solo'
-import type { InvitePanel, VisitPanel } from './friends'
+import type { VisitPanel } from './friends'
+import type Videos from '../horror/videos'
 import VoxelTerrain from '../voxel'
 import GameWorld from '../world'
-import { GAME_SLUG, boxity, type SettingKey } from '../bloxity'
+import { HOSTING_ID, boxity, type SettingKey } from '../bloxity'
 import { DEFAULT_GRAPHICS, quality, qualityFromSetting } from '../bloxity/quality'
 import { ANY_PLOT, EVENT_SPAWN, ISLES_LOOK_SEED, LAYOUT_SPAN, LAYOUT_VIEW_CHUNKS, NO_PLOT, PLOTS, PLOT_TURN, ROOM_SEATS, STARTER_HOTBAR, cellChunk, mayBuild, plotAt, plotSpawn, plotYaw, turnPoint, type VisitRow } from '../../../server/src/sim/plots.ts'
 import { GEN_ISLES, GEN_LOBBY, isIslesGen } from '../../../server/src/sim/gens.ts'
@@ -124,7 +125,6 @@ export default class UI {
       () => this.goAcross(),
       () => void this.openVisit(),
       () => this.goBoating(),
-      () => void this.openInvite(),
       a => this.keyOf(a)
     )
     control.onRefused = () => this.notMine()
@@ -238,7 +238,6 @@ export default class UI {
     // user, 2026-12-28: "load straight into the server"): the game opens in a room, on the player's own island
     if (HORROR) this.horrorSetup()
     else document.body.classList.add('ground-game')
-    this.inviteBtn?.addEventListener('click', () => void this.openInvite())
     this.exitBtn?.addEventListener('click', () => void this.exitSolo())
 
     // a world open on another server: keep retrying, the player can retry now or give up
@@ -301,8 +300,13 @@ export default class UI {
         return boxity.isEmbedded() ? () => boxity.showCustomizer() : null
       },
       onOpen: () => boxity.screen('panel'),
-      onClose: () => boxity.screen('menu')
+      onClose: () => {
+        if (!this.overBag) return boxity.screen('menu')
+        this.overBag = false
+        this.backToGame()
+      }
     })
+    this.bagMenu()
     this.setting?.addEventListener('click', () => this.optionsScreen.open())
     control.tapActions = touchActions() === 'tap'
     // what each option does: now, and whenever one changes
@@ -432,7 +436,7 @@ export default class UI {
     // ---- inventory / crafting screens
     control.onOpenCrafting = () => this.openInventory(3)
     const relock = () => {
-      if (this.playing && !isMobile) control.control.lock()
+      if (this.playing && !isMobile && !this.overBag) control.control.lock()
     }
     // world chat (T): lines from the server; what this player types goes to everyone in the world
     this.chat.onClose = relock
@@ -491,10 +495,6 @@ export default class UI {
     }
     // the bag box beside the hotbar (mouse and keys): as E
     this.hotbar.onBag = this.joystick.onInventory
-    this.joystick.onPause = () => {
-      this.closeScreens()
-      this.onPause()
-    }
 
     // keys (Options > Key Binds; defaults E inventory, B new waypoint,
     // F fullscreen; never P: Boxity's pause menu). Esc closes screens. Typing a name never triggers them.
@@ -531,6 +531,13 @@ export default class UI {
     document.addEventListener('pointerlockchange', () => {
       if (document.pointerLockElement) this.onPlay()
       else if (!this.anyScreenOpen() && !this.hud.deathOpen && this.playing && !isMobile && !this.inLobby) this.onPause()
+    })
+
+    // Boxity's menu lets go of the mouse and gives it back
+    boxity.onPointerLock.on(on => {
+      if (isMobile) return
+      if (!on) return control.control.unlock()
+      if (this.playing && !this.inLobby && !this.anyScreenOpen() && !this.hud.deathOpen && !control.control.isLocked) control.control.lock()
     })
 
     document.addEventListener('contextmenu', e => e.preventDefault())
@@ -594,7 +601,6 @@ export default class UI {
   // the pause menu's buttons
   play = document.querySelector('#play')
   setting = document.querySelector('#setting')
-  private inviteBtn = document.querySelector<HTMLButtonElement>('#invite-friends')
   private exitBtn = document.querySelector<HTMLButtonElement>('#exit-solo')
   /** the map played now, over the pause menu's buttons */
   private roomEl = document.querySelector<HTMLElement>('#menu-room')
@@ -951,7 +957,6 @@ export default class UI {
       // came in with it)
       const code = w?.invite || (w?.world && target.invite ? `${w.world}-${target.invite}` : '')
       this.roomCode = w?.private ? code : (w?.world ?? '')
-      this.isleBar.setInvite(w?.private ? code : '')
       this.roomName = horror ? (this.roomCode ? `Your code: ${this.roomCode}` : '') : w?.private ? `${name} - private room` : `${name} - open to everyone`
       this.showParty()
       this.refreshRoomButtons()
@@ -1320,8 +1325,7 @@ export default class UI {
       leave: () => {
         this.leaveRoom()
         this.showTitle()
-      },
-      invite: () => void this.openInvite()
+      }
     })
     this.network.onIsland = (v, news) => {
       this.isle = v
@@ -1374,6 +1378,8 @@ export default class UI {
         toast: (text, ms) => this.toast(text, ms),
         free: () => this.playing && !this.menuOpen && !this.enterScreen.covers && !control.held,
         menu: () => (this.menuOpen ? this.onPlay() : this.onPause()),
+        options: () => this.optionsScreen.open(),
+        videos: () => void this.openVideos(),
         solo: (id, name) => void this.playSolo(id, name || `Block ${new Date().toLocaleDateString()}`),
         party: async n => {
           this.leaveLobby()
@@ -1474,6 +1480,8 @@ export default class UI {
             if (this.playing && !isMobile && !control.survival.dead) control.control.lock()
           },
           anyOpen: () => this.anyScreenOpen(),
+          // (nothing to ask for where no game server is known: a local page)
+          videos: () => void (HOSTING_ID || !this.solo ? this.loadVideos().then(v => v.deliver()).catch(() => undefined) : undefined),
           watch: el => this.watchScreen(el),
           bed: (x, y, z) => (this.bed = { x, y, z }),
           bag: this.inventoryScreen
@@ -1616,7 +1624,6 @@ export default class UI {
   private roomCode = ''
   /** the Invite panel (ui/friends: loaded when it first opens) */
   private friendsUi: Promise<typeof import('./friends')> | null = null
-  private invitePanel: InvitePanel | null = null
   private loadFriendsUi() {
     return (this.friendsUi ??= import('./friends').catch(e => {
       this.friendsUi = null
@@ -1624,26 +1631,74 @@ export default class UI {
     }))
   }
 
-  /** Invite: the friends to call into this room, and its link to send */
-  private async openInvite() {
-    if (!this.roomCode) return
-    const ui = await this.loadFriendsUi()
-    // back to building once it closes (a desktop's mouse is the game's again), unless the pause menu is
-    // open under it (opened from there)
-    this.invitePanel ??= new ui.InvitePanel({
-      friends: () => boxity.getFriends(),
-      seats: HORROR ? PARTY_SEATS : ROOM_SEATS,
-      invite: userId => boxity.inviteFriend(userId),
-      signedIn: () => !!boxity.getUser(),
-      game: GAME_SLUG,
-      onClose: () => {
-        if (this.playing && !this.menuOpen && !isMobile) this.control.control.lock()
-        if (this.playing && !this.menuOpen) boxity.screen('gameplay')
-      }
+  /** options or the free items are open over the bag: the mouse stays free until they close */
+  private overBag = false
+  private backToGame() {
+    if (!this.playing || this.menuOpen) return
+    if (!isMobile && !this.inLobby && !this.control.survival.dead) this.control.control.lock()
+    boxity.screen('gameplay')
+  }
+  /** under the bag: the free items, the options and the way out (Boxity's menu has none of these) */
+  private videoBtn: HTMLButtonElement | null = null
+  private bagMenu() {
+    const add = (text: string, cls: string, run: () => void) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = cls
+      b.textContent = text
+      b.addEventListener('click', run)
+      this.inventoryScreen.menu.append(b)
+      return b
+    }
+    const over = (open: () => void) => {
+      this.overBag = true
+      this.closeScreens()
+      open()
+    }
+    this.videoBtn = add('FREE ITEMS', 'free', () =>
+      over(() => {
+        this.overBag = false
+        void this.openVideos()
+      })
+    )
+    add('OPTIONS', '', () => over(() => this.optionsScreen.open()))
+    add('LEAVE', 'out', () => {
+      this.overBag = true
+      this.closeScreens()
+      this.overBag = false
+      void this.exitSolo()
     })
-    if (!this.roomCode) return
-    this.invitePanel.open(boxity.inviteLink(this.roomCode, true))
-    boxity.screen('panel')
+  }
+  /** the items for videos (horror/videos.ts: loaded when first asked for) */
+  private videos: Videos | null = null
+  private videosCode: Promise<Videos> | null = null
+  private loadVideos() {
+    return (this.videosCode ??= import('../horror/videos').then(
+      m =>
+        (this.videos = new m.default({
+          toast: (text, ms) => this.toast(text, ms),
+          inWorld: () => this.playing && this.world.horror && !this.inLobby && !this.control.survival.dead,
+          solo: () => !!this.solo,
+          give: owed => this.network.sendVideos(owed),
+          opened: () => {
+            boxity.screen('panel')
+            if (!isMobile) this.control.control.unlock()
+          },
+          closed: () => this.backToGame()
+        })),
+      e => {
+        this.videosCode = null
+        throw e
+      }
+    ))
+  }
+  private async openVideos() {
+    try {
+      ;(await this.loadVideos()).open()
+    } catch {
+      this.toast('The list did not load: check your internet and try again')
+      this.backToGame()
+    }
   }
 
   private visitPanel: VisitPanel | null = null
@@ -1710,9 +1765,8 @@ export default class UI {
     this.busyEl.classList.add('hidden')
   }
 
-  /** the pause menu for the map played: Invite Friends in a room, Save and Exit in single player, the map's name */
+  /** the pause menu for the map played: Leave in a room, Save and Exit in single player, the map's name */
   private refreshRoomButtons() {
-    this.inviteBtn?.classList.toggle('hidden', !this.roomCode)
     if (this.exitBtn) {
       this.exitBtn.textContent = this.solo ? 'Save and Exit' : 'Leave'
       this.exitBtn.classList.toggle('hidden', !this.solo && (!HORROR || this.inLobby))
@@ -1724,6 +1778,7 @@ export default class UI {
 
   openInventory(size: 2 | 3) {
     if (!this.playing || this.inLobby) return
+    this.videoBtn?.classList.toggle('hidden', !this.world.horror || !boxity.adsAvailable())
     this.inventoryScreen.open(size)
     boxity.screen('panel')
     !isMobile && this.control.control.unlock()
@@ -1763,6 +1818,8 @@ export default class UI {
       this.chestScreen.isOpen ||
       this.machineScreen.isOpen ||
       this.funnelScreen.isOpen ||
+      this.overBag ||
+      !!this.videos?.isOpen ||
       !!this.horror?.isOpen ||
       !!this.visitPanel?.isOpen
     )
@@ -1777,6 +1834,7 @@ export default class UI {
     this.machineScreen.close()
     this.funnelScreen.close()
     this.horror?.close()
+    this.videos?.close()
     this.visitPanel?.hide()
   }
 
@@ -1872,7 +1930,6 @@ export default class UI {
     }
 
     if (user) {
-      void boxity.getFriends().then(friends => console.log(`[bloxity] ${friends.length} friends`))
       void boxity.getGemsBalance().then(gems => {
         if (!this.badgeGems) return
         this.badgeGems.textContent = `${gems.toLocaleString()} gems`
@@ -1923,11 +1980,14 @@ export default class UI {
   }
 
   onPause = () => {
+    // in Boxity its own menu is the pause menu; the lobby goes on under it
+    const boxitys = boxity.showMenu()
+    if (boxitys && this.inLobby) return
     this.menuOpen = true
     // (a hint showing would lie over the menu's buttons; it is not brought back after)
     this.toastEl.classList.remove('show')
     this.toastUntil = 0
-    this.menu?.classList.remove('hidden')
+    this.menu?.classList.toggle('hidden', boxitys)
     this.crossHair.classList.add('hidden')
     // the island / Invite bar would lie over the menu's title (and, held upright, Boxity's badge); back on Resume
     this.isleBar.set(false)
@@ -1941,6 +2001,7 @@ export default class UI {
         void solo.save()
       }, 60)
     boxity.screen('menu')
+    if (boxitys) this.toast('Click the game to go on', 6000)
   }
 
   /** out of the map, or of the way into one: the world stopped, the play screens away */
@@ -1975,7 +2036,6 @@ export default class UI {
     this.isleBar.set(false)
     this.roomCode = ''
     this.roomName = ''
-    this.isleBar.setInvite('')
     this.hotbar.setVisible(false)
     this.joystick.setVisible(false)
     this.hud.setVisible(false)

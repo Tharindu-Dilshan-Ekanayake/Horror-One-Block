@@ -51,7 +51,6 @@ export default class Joystick {
   onInventory: (() => void) | null = null
   /** the chat button (multiplayer) */
   onChat: (() => void) | null = null
-  onPause: (() => void) | null = null
 
   private inited = false
   private root!: HTMLElement
@@ -282,10 +281,6 @@ export default class Joystick {
     this.tapButton('tc-chat', () => {
       this.releaseAll()
       this.onChat?.()
-    })
-    this.tapButton('tc-pause', () => {
-      this.releaseAll()
-      this.onPause?.()
     })
 
     // ---- the thumbstick: it jumps to where the thumb lands in its zone, and goes home on release

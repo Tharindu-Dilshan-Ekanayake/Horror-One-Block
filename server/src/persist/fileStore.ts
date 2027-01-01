@@ -12,6 +12,7 @@
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { cleanCounts, type VideoProgress } from '../sim/content/data/videos.ts'
 import { packChunkSet, readChunkSet } from '../sim/voxel.ts'
 import {
   QUEUE_STALE_MS,
@@ -501,6 +502,60 @@ export class FileStore implements Store {
       if (f.owed <= f.paid) return 0
       await this.saveFriend(key, { ...f, paid: f.owed })
       return f.owed - f.paid
+    })
+  }
+
+  private async videosOf(key: string): Promise<VideoProgress> {
+    const v = (await this.read<{ videos?: Partial<VideoProgress> }>(this.accountPath(key)))?.videos
+    return { seen: cleanCounts(v?.seen), owed: cleanCounts(v?.owed) }
+  }
+  private async saveVideos(key: string, v: VideoProgress) {
+    const old = (await this.read<Record<string, unknown>>(this.accountPath(key))) ?? {}
+    await this.write(this.accountPath(key), { ...old, videos: v })
+  }
+
+  videoState(key: string) {
+    return this.serial(() => this.videosOf(key))
+  }
+
+  videoAdd(key: string, id: string, videos: number) {
+    return this.serial(async () => {
+      const v = await this.videosOf(key)
+      const n = (v.seen[id] ?? 0) + 1
+      const won = n >= videos
+      if (won) {
+        delete v.seen[id]
+        v.owed[id] = (v.owed[id] ?? 0) + 1
+      } else v.seen[id] = n
+      await this.saveVideos(key, v)
+      return { ...v, won }
+    })
+  }
+
+  videoTake(key: string) {
+    return this.serial(async () => {
+      const v = await this.videosOf(key)
+      if (Object.keys(v.owed).length) await this.saveVideos(key, { seen: v.seen, owed: {} })
+      return v.owed
+    })
+  }
+
+  videoOwe(key: string, owed: Record<string, number>) {
+    return this.serial(async () => {
+      const v = await this.videosOf(key)
+      for (const [id, n] of Object.entries(cleanCounts(owed))) v.owed[id] = (v.owed[id] ?? 0) + n
+      await this.saveVideos(key, v)
+    })
+  }
+
+  videoMove(from: string, to: string) {
+    return this.serial(async () => {
+      const f = await this.videosOf(from)
+      if (!Object.keys(f.seen).length && !Object.keys(f.owed).length) return
+      const t = await this.videosOf(to)
+      for (const k of ['seen', 'owed'] as const) for (const [id, n] of Object.entries(f[k])) t[k][id] = (t[k][id] ?? 0) + n
+      await this.saveVideos(from, { seen: {}, owed: {} })
+      await this.saveVideos(to, t)
     })
   }
 

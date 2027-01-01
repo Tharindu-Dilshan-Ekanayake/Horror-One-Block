@@ -195,6 +195,22 @@ const updateMyWorld = createEndpoint('/api/me/world', { method: 'POST' }, async 
   }
 })
 
+/**
+ * The way into a room Boxity's Invite sent a friend to (?roomId=). A private one is in no list, so its world and
+ * code are told to whoever knows its room id: only those who are in it, and the friends they invite.
+ */
+const roomWay = createEndpoint('/api/rooms/way', { method: 'POST' }, async ctx => {
+  const id = ((ctx as Ctx).body as { roomId?: unknown } | undefined)?.roomId
+  if (typeof id !== 'string' || !ROOM_ID_RE.test(id) || !allow(`way:${id}`)) return json(404, { error: 'no such room' })
+  try {
+    const w = (await (await getStore()).worldsOfRooms([id])).get(id)
+    return w ? json(200, { worldId: w.worldId, invite: w.private ? w.inviteCode : '' }) : json(404, { error: 'no such room' })
+  } catch (e) {
+    console.warn('[menu] room way failed:', (e as Error).message)
+    return json(503, { error: 'worlds unavailable' })
+  }
+})
+
 const roomWorlds = createEndpoint('/api/rooms/worlds', { method: 'GET' }, async ctx => {
   const key = await account(ctx as Ctx)
   if (typeof key !== 'string') return key
@@ -422,4 +438,4 @@ const reserve = createEndpoint('/api/worlds/reserve', { method: 'POST' }, async 
   }
 })
 
-export const menuEndpoints = { browse, info, myWorlds, updateMyWorld, roomWorlds, quickPlay, quickPlayOneBlock, queueJoin, queueLeave, reserve }
+export const menuEndpoints = { browse, info, myWorlds, updateMyWorld, roomWay, roomWorlds, quickPlay, quickPlayOneBlock, queueJoin, queueLeave, reserve }

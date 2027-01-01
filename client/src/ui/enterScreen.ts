@@ -86,7 +86,7 @@ const TIPS = HORROR ? HORROR_TIPS : [
   'Tip: Visit lists everyone here: tap a name and you are on their island',
   'Tip: the name over each dock says whose island it is',
   'Tip: your island saves by itself: just build',
-  'Tip: Invite Friends in the pause menu brings your friends into your server',
+  'Tip: Invite in the Boxity menu brings your friends into your server',
   'Tip: castle stone, towers and gates: a fort is a great first build'
 ]
 

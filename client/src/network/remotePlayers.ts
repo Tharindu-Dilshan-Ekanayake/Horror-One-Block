@@ -16,7 +16,7 @@ import { ROOM_SEATS } from '../../../server/src/sim/plots.ts'
 //    Boxity avatar instead; the box instance is hidden for them.
 // Each player also owns a lightweight Group (no draw call) at their feet that
 // carries the rig and chat bubbles.
-const MAX_PLAYERS = 25
+const MAX_PLAYERS = ROOM_SEATS
 const BODY_HEIGHT = 1.35
 const HEAD_SIZE = 0.45
 const EYE_HEIGHT = SHARED_EYE
